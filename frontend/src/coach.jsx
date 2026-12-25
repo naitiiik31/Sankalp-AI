@@ -4,7 +4,7 @@ import { Mic, Send, Square, Target, Volume2 } from 'lucide-react'
 import { api } from './data'
 import { ErrorNotice } from './forms'
 
-const LANGUAGES = ['Hinglish', 'Hindi', 'English']
+const LANGUAGES = ['Hinglish', 'Hindi', 'English', 'Gujarati']
 const MAX_SECONDS = 20
 const MAX_BYTES = 1_000_000
 const STORE = 'sankalp-coach'

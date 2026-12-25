@@ -61,13 +61,24 @@ def test_routes_require_sign_in(coach):
     assert mock["calls"] == []
 
 
-def test_transcribe_uses_codemix_for_hinglish(coach):
+def test_transcribe_uses_roman_translit_for_hinglish(coach):
     client, mock = coach
     response = client.post("/voice/transcribe?language=Hinglish", content=AUDIO, headers={"Content-Type": "audio/webm;codecs=opus"})
     assert response.status_code == 200
     assert response.json()["transcript"] == "Mujhe Python seekhna hai"
     body = mock["bodies"][0]
-    assert b'name="mode"\r\n\r\ncodemix' in body and b"saaras:v4" in body and b"hi-IN" in body
+    assert b'name="mode"\r\n\r\ntranslit' in body and b"saaras:v4" in body and b"hi-IN" in body
+
+
+def test_gujarati_uses_gu_in_for_stt_and_tts(coach):
+    client, mock = coach
+    assert client.post("/voice/transcribe?language=Gujarati", content=AUDIO, headers={"Content-Type": "audio/webm"}).status_code == 200
+    assert b"gu-IN" in mock["bodies"][0] and b'name="mode"\r\n\r\ntranscribe' in mock["bodies"][0]
+    assert client.post("/voice/speak", json={"language": "Gujarati", "text": "Kem cho"}).status_code == 200
+    assert json.loads(mock["bodies"][1])["language_code"] == "gu-IN"
+    chat = client.post("/coach/chat", json={"language": "Gujarati", "messages": [{"role": "user", "content": "hi"}]})
+    assert chat.status_code == 200 and "Gujarati" in json.loads(mock["bodies"][2])["messages"][0]["content"]
+    assert client.post("/voice/speak", json={"language": "Tamil", "text": "x"}).status_code == 422
 
 
 @pytest.mark.parametrize("mime,content,status", [
@@ -127,3 +138,84 @@ def test_daily_usage_cap(coach):
         assert client.post("/voice/speak", json={"text": f"t{i}"}).status_code == 200
     assert client.post("/voice/speak", json={"text": "over"}).status_code == 429
     assert len(mock["calls"]) == voice.LIMITS["tts"]
+
+
+def _plan_client(responses):
+    from datetime import date
+    from backend.models import Goal, Profile
+    from backend.sarvam import Sarvam, availability
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return responses.pop(0)
+    goal = Goal(title="Learn Python", start_date=date(2026, 12, 28), due_date=date(2027, 1, 3), daily_minutes=60)
+    profile = Profile(name="Asha", language="Gujarati", timezone="Asia/Kolkata", daily_minutes=60, rest_days=[6])
+    capacity = availability(goal, profile, [])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return Sarvam(client), goal, profile, capacity, sent
+
+
+def _english_plan(capacity, title="Install Python"):
+    return json.dumps({
+        "milestones": [{"title": "Basics done", "due_date": "2027-01-02", "estimated_minutes": 120}],
+        "tasks": {d.isoformat(): {"title": title, "estimated_minutes": 30, "priority": "medium"} for d in capacity},
+    })
+
+
+def _reply(content):
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+def test_gujarati_plan_is_planned_in_english_then_translated(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-fixture")
+    sarvam, goal, profile, capacity, sent = _plan_client([])
+    n = 1 + len(capacity)
+    responses = [_reply(_english_plan(capacity)), _reply(json.dumps({"titles": ["પાયથન શીખો"] * n}))]
+    sarvam.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: (sent.append(json.loads(r.content)), responses.pop(0))[1]))
+    plan = asyncio.run(sarvam.generate(goal, profile, capacity))
+    assert "English" in sent[0]["messages"][0]["content"]
+    assert sent[1]["response_format"]["json_schema"]["schema"]["properties"]["titles"]["minItems"] == n
+    assert all(t.title == "પાયથન શીખો" for t in [*plan.milestones, *plan.tasks])
+
+
+@pytest.mark.parametrize("bad", [httpx.Response(500), _reply('{"titles": ["one"]}'), _reply('{"titles": ' + json.dumps(["..."] * 7) + '}')])
+def test_failed_translation_keeps_valid_english_plan(monkeypatch, bad):
+    import asyncio
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-fixture")
+    sarvam, goal, profile, capacity, sent = _plan_client([])
+    responses = [_reply(_english_plan(capacity)), bad]
+    sarvam.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: responses.pop(0)))
+    plan = asyncio.run(sarvam.generate(goal, profile, capacity))
+    assert plan.tasks[0].title == "Install Python"
+
+
+def test_dot_placeholder_titles_are_rejected(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-fixture")
+    sarvam, goal, profile, capacity, sent = _plan_client([])
+    responses = [_reply(_english_plan(capacity, title="..."))] * 2
+    sarvam.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: responses.pop(0)))
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(sarvam.generate(goal, profile, capacity))
+    assert failure.value.status_code == 502
+
+
+def test_invalid_plan_is_retried_once(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-fixture")
+    sarvam, goal, profile, capacity, sent = _plan_client([])
+    profile = profile.model_copy(update={"language": "English"})
+    responses = [_reply(_english_plan(capacity, title="...")), _reply(_english_plan(capacity))]
+    sarvam.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: responses.pop(0)))
+    assert asyncio.run(sarvam.generate(goal, profile, capacity)).tasks[0].title == "Install Python"
+
+
+@pytest.mark.parametrize("title", ["...", "Task 1", "Milestone 2", "step", "—"])
+def test_placeholder_titles_fail_validation(title):
+    from pydantic import ValidationError
+    from backend.models import TaskDraft
+    with pytest.raises(ValidationError):
+        TaskDraft(title=title, estimated_minutes=30, priority="low")

@@ -87,7 +87,7 @@ export function ProfileForm({ profile, onSaved }) {
     <label>Name<input name="name" defaultValue={profile?.name} maxLength={80} required /></label>
     <div className="fields">
       <label>Plan language<select name="language" defaultValue={profile?.language ?? 'Hinglish'}>
-        <option>Hinglish</option><option>Hindi</option><option>English</option>
+        <option>Hinglish</option><option>Hindi</option><option>English</option><option>Gujarati</option>
       </select></label>
       <label>Timezone<input name="timezone" defaultValue={profile?.timezone ?? timezone}
         placeholder="Asia/Kolkata" maxLength={80} required /></label>

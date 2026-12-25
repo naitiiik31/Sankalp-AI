@@ -35,10 +35,12 @@ Open `http://localhost:5173`. API health is at `http://localhost:8000/health`. O
 
 ## Day 2 voice coach
 
-- Open `/coach`. Pick Hinglish, Hindi or English, then type or hold **Hold to talk** (20-second cap; needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
+- Open `/coach`. Pick Hinglish, Hindi, English or Gujarati, then type or hold **Hold to talk** (20-second cap; needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
 - API: `POST /voice/transcribe` (raw audio body, `?language=`), `POST /voice/speak`, `POST /coach/chat`. All require sign-in. The server keeps the Sarvam key.
-- Defaults: STT `saaras:v4` (`codemix` mode for Hinglish), TTS `bulbul:v3` speaker `shubh`, chat `SARVAM_MODEL`. Optional overrides: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
-- Per-user daily caps (40 chat, 20 STT, 20 TTS; 10x globally) are kept in memory and reset when the API restarts. Gujarati is not enabled yet.
+- Defaults: STT `saaras:v4` (`translit` mode gives Roman-script Hinglish), TTS `bulbul:v3` speaker `shubh`, chat `SARVAM_MODEL`. Optional overrides: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
+- Per-user daily caps (40 chat, 20 STT, 20 TTS; 10x globally) are kept in memory and reset when the API restarts.
+- Gujarati needs migration `supabase/migrations/202612260001_day_2_gujarati.sql` in the hosted SQL Editor before a Gujarati profile can be saved.
+- Hindi and Gujarati plans: the goal is planned from an English copy, then titles are translated back. If translation fails, the English plan is shown. Invalid plan JSON gets one automatic retry.
 
 ## Deployment
 

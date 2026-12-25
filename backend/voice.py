@@ -11,7 +11,7 @@ from .store import Store, verified_store
 
 
 Database = Annotated[Store, Depends(verified_store)]
-Language = Literal["Hinglish", "Hindi", "English"]
+Language = Literal["Hinglish", "Hindi", "English", "Gujarati"]
 AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac"}
 MAX_AUDIO_BYTES = 1_000_000  # ~20 s of compressed browser audio leaves ample headroom
 LIMITS = {"chat": 40, "stt": 20, "tts": 20}  # per user per UTC day; global = 10x

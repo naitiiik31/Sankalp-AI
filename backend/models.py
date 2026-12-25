@@ -13,7 +13,7 @@ Priority = Literal["low", "medium", "high"]
 
 
 def concrete_title(value: str) -> str:
-    if re.fullmatch(r"<[^<>]+>|\[(?:task|milestone|title)[^\]]*\]", value, re.IGNORECASE):
+    if not re.search(r"[^\W_]", value) or re.fullmatch(r"<[^<>]+>|\[(?:task|milestone|title)[^\]]*\]|(?:task|milestone|step|title)\s*\d*", value, re.IGNORECASE):
         raise ValueError("Give the step a concrete title.")
     return value
 
@@ -23,7 +23,7 @@ PlanTitle = Annotated[Title, AfterValidator(concrete_title)]
 
 class Profile(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-    language: Literal["Hinglish", "Hindi", "English"] = "Hinglish"
+    language: Literal["Hinglish", "Hindi", "English", "Gujarati"] = "Hinglish"
     timezone: str = Field(max_length=80)
     daily_minutes: Minutes
     rest_days: list[Annotated[int, Field(ge=0, le=6)]] = Field(max_length=7)
