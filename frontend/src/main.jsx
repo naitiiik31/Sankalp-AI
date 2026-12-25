@@ -1,18 +1,20 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, ArrowRight, CalendarDays, Check, CircleCheck, ClipboardList, Clock3,
-  Flag, LayoutGrid, LogOut, Pencil, Plus, Settings, Target, Trash2,
+  Flag, LayoutGrid, LogOut, MessageCircle, Pencil, Plus, Settings, Target, Trash2,
 } from 'lucide-react'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
+import { Coach } from './coach'
 import './style.css'
 
 const navigation = [
   { to: '/', label: 'Dashboard', icon: LayoutGrid },
   { to: '/goals', label: 'Goals', icon: Target },
   { to: '/planner', label: 'Planner', icon: CalendarDays },
+  { to: '/coach', label: 'Coach', icon: MessageCircle },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
@@ -227,6 +229,7 @@ function Planner({ tasks, goals, reload }) {
 
 function Workspace({ session }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const reload = useCallback(async () => {
@@ -278,10 +281,11 @@ function Workspace({ session }) {
         <Route path="/goals/new" element={<div className="page-stack">
           <Link className="back" to="/goals"><ArrowLeft size={16} /> All goals</Link>
           <Header title="Create a goal" description="Save a goal manually or preview a Sarvam plan for its first week." />
-          <GoalForm profile={data.profile} onSaved={async id => { await reload(); navigate(`/goals/${id}`) }} />
+          <GoalForm key={location.key} profile={data.profile} draft={location.state?.draft} onSaved={async id => { await reload(); navigate(`/goals/${id}`) }} />
         </div>} />
         <Route path="/goals/:id" element={<GoalDetail {...props} />} />
         <Route path="/planner" element={<Planner {...props} />} />
+        <Route path="/coach" element={<Coach profile={data.profile} />} />
         <Route path="/settings" element={<div className="page-stack">
           <Header title="Settings" description="Manage the availability used for new plans." />
           <ProfileForm profile={data.profile} onSaved={profile => setData({ ...data, profile })} />

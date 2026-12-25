@@ -134,7 +134,7 @@ textarea { resize: vertical; }
 @media (max-width: 640px) {
   .workspace, .auth-layout { display: block; }
   .sidebar { z-index: 1; top: auto; height: auto; position: static; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px; border: 0; border-bottom: 1px solid var(--line); }
-  .sidebar nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+  .sidebar nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
   .sidebar nav a { justify-content: center; flex-direction: column; gap: 4px; padding: 6px 2px; font-size: .72rem; }
   .account { grid-column: 2; grid-row: 1; border: 0; padding: 0; margin: 0; }
   .account div { display: none; }
@@ -151,4 +151,22 @@ textarea { resize: vertical; }
 @media (max-width: 390px) {
   .fields, .goal-grid { grid-template-columns: 1fr; }
   .stat p { font-size: .78rem; }
+}
+
+/* Day 2 voice coach */
+.coach-head { gap: 6px; max-width: 560px; }
+.coach-language { min-width: 150px; }
+.chat-log { display: grid; gap: 12px; max-height: 52vh; overflow-y: auto; align-content: start; }
+.bubble { max-width: min(82%, 620px); padding: 11px 14px; border-radius: 12px; display: grid; gap: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bubble.user { justify-self: end; background: var(--pale); }
+.bubble.assistant { justify-self: start; background: #f3f2ec; border: 1px solid var(--line); }
+.bubble .actions { gap: 12px; }
+.bubble .text-button { font-size: .8rem; }
+.clear-chat { justify-self: start; }
+.mic { touch-action: none; user-select: none; -webkit-user-select: none; }
+.button.danger { background: #a3333d; color: #fff; }
+@media (max-width: 640px) {
+  .bubble { max-width: 92%; }
+  .coach .actions .button { flex: 1 1 auto; }
+  .chat-log { max-height: 46vh; }
 }

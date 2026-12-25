@@ -138,7 +138,7 @@ export function PlanPreview({ preview, busy, onDiscard, onApprove }) {
   </section>
 }
 
-export function GoalForm({ goal, profile, onSaved, onCancel }) {
+export function GoalForm({ goal, draft, profile, onSaved, onCancel }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(null)
@@ -180,8 +180,8 @@ export function GoalForm({ goal, profile, onSaved, onCancel }) {
 
   return <div className="panel stack form-panel">
     <form className="stack" onSubmit={submit} onChange={() => { setPreview(null); setError('') }}>
-      <label>Goal title<input name="title" defaultValue={goal?.title} placeholder="e.g. Prepare for my next exam" maxLength={120} required /></label>
-      <label>Description <span className="muted">(optional)</span><textarea name="description" defaultValue={goal?.description} rows="3" maxLength={1000} /></label>
+      <label>Goal title<input name="title" defaultValue={goal?.title ?? draft?.title} placeholder="e.g. Prepare for my next exam" maxLength={120} required /></label>
+      <label>Description <span className="muted">(optional)</span><textarea name="description" defaultValue={goal?.description ?? draft?.description} rows="3" maxLength={1000} /></label>
       <div className="fields">
         <label>Start date<input name="start_date" type="date" value={start} onChange={event => setStart(event.target.value)} required /></label>
         <label>Deadline<input name="due_date" type="date" min={start} defaultValue={goal?.due_date ?? localDate(profile.timezone, 6)} required /></label>

@@ -14,9 +14,9 @@ export async function api(path, method = 'GET', data) {
       method,
       headers: {
         Authorization: `Bearer ${session.access_token}`,
-        ...(data ? { 'Content-Type': 'application/json' } : {}),
+        ...(data ? { 'Content-Type': data instanceof Blob ? data.type : 'application/json' } : {}),
       },
-      body: data ? JSON.stringify(data) : undefined,
+      body: data instanceof Blob ? data : data ? JSON.stringify(data) : undefined,
     })
   } catch {
     throw new Error('The planner is unreachable. Check your connection and try again.')

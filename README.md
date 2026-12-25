@@ -33,6 +33,13 @@ Open `http://localhost:5173`. API health is at `http://localhost:8000/health`. O
 - Use account B's token to GET and PUT account A's task ID through `/tasks/{id}`. Expect 404. Verify Supabase RLS also hides account A's row from account B through the Data API.
 - Review the browser console on desktop and mobile widths. Record the final result in [BUILD_STATUS.md](BUILD_STATUS.md).
 
+## Day 2 voice coach
+
+- Open `/coach`. Pick Hinglish, Hindi or English, then type or hold **Hold to talk** (20-second cap; needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
+- API: `POST /voice/transcribe` (raw audio body, `?language=`), `POST /voice/speak`, `POST /coach/chat`. All require sign-in. The server keeps the Sarvam key.
+- Defaults: STT `saaras:v4` (`codemix` mode for Hinglish), TTS `bulbul:v3` speaker `shubh`, chat `SARVAM_MODEL`. Optional overrides: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
+- Per-user daily caps (40 chat, 20 STT, 20 TTS; 10x globally) are kept in memory and reset when the API restarts. Gujarati is not enabled yet.
+
 ## Deployment
 
 Use Render with the repository root, build command `pip install -r backend/requirements.txt` and start command `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`. Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL` and `FRONTEND_ORIGIN` there. Link Vercel to the `frontend` directory using Vite and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_API_URL` to the corresponding public values. Add the Vercel HTTPS origin in Supabase Auth. Verify the deployed login, API requests, and release checks before tagging.
