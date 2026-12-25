@@ -1,11 +1,11 @@
 # Build status
 
-- Milestone: Day 2, v0.2 on `day-2` (built from tag `day-1-working`). Local release gate passed. Release tag `day-2-working`.
+- Milestone: Day 2, v0.2 on `day-2` (built from tag `day-1-working`). All Day 2 features are implemented and the local release gate passed. Local tag `day-2-working`. Public release steps are pending (see below).
 - Run API from the root with `python -m uvicorn backend.main:app --port 8000`.
 - Run web in `frontend` with `npm ci` and `npm run dev -- --port 5173 --strictPort`.
 - Web routes: `/`, `/goals`, `/goals/new`, `/goals/:id`, `/planner`, `/coach`, `/settings`.
 - API: `GET /health`, `/profile`, `/goals`, `/tasks`, `POST /goals/generate`, `/goals/approve`, `/voice/transcribe`, `/voice/speak`, `/coach/chat`.
-- Day 2 added `backend/voice.py`, `backend/tests/test_day2.py` and `frontend/src/coach.jsx`. Changed `sarvam.py` (Voice adapter), `main.py`, `data.js`, `forms.jsx`, `main.jsx`, `style.css` and `README.md`.
+- Day 2 added `backend/voice.py`, `backend/tests/test_day2.py`, `frontend/src/coach.jsx` and the Gujarati migration. Changed `sarvam.py`, `models.py`, `main.py`, `test_day1.py`, `data.js`, `forms.jsx`, `main.jsx`, `style.css` and `README.md`.
 - Migrations: `202612250001_day_1.sql`, then additive `202612260001_day_2_gujarati.sql` (adds Gujarati to the profile language check). PASS on a throwaway local Postgres: Gujarati rejected before, accepted after, existing rows kept, invalid values still rejected. Not yet applied to hosted Supabase.
 - Server env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `FRONTEND_ORIGIN`. Optional: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
 - Web env: `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
@@ -13,13 +13,14 @@
 - Languages tested live: Hinglish (Roman script), Hindi, English and Gujarati for STT, chat, TTS and plans. Hindi/Gujarati plans are made from an English copy of the goal, then titles are translated back with a script check; English is the fallback. Invalid plan JSON gets one retry. `...` and `Task N` titles are rejected.
 - PASS `python -m pytest backend -q`: 39 tests (12 Day 1 + 27 Day 2, mocked providers): auth, translit/Gujarati requests, invalid audio, provider errors, missing key, context limit, TTS cache, daily cap, plan translation and fallback, one retry, placeholder titles.
 - PASS `npm run build`. No new dependencies. Secret-pattern scan of the files to commit is clean.
-- PASS live Sarvam adapter smoke test (real provider, not mocks). For each of Hinglish, Hindi and English: TTS returned WAV, STT transcribed it correctly, and chat replied in the chosen language.
+- PASS live Sarvam adapter smoke test (real provider, not mocks). For each of Hinglish, Hindi, English and Gujarati: TTS returned WAV, STT transcribed it correctly, and chat replied in the chosen language.
 - PASS Chrome E2E on `http://localhost:5174`: real FastAPI with live Sarvam, plus a local in-memory Supabase stand-in for auth and data. Hindi speech came from Bulbul through Chrome's fake mic. Hold to talk, live STT, editable transcript (not auto-sent), live reply, Play gave live TTS, and repeat Play was served from cache. Use as goal prefilled the form; the live plan was generated and approved, with 6 tasks still there after reload.
 - PASS Chrome Hinglish/Gujarati E2E: Gujarati profile saved, Roman Hinglish transcript and reply, Gujarati transcript, reply, TTS, and an approved plan with Gujarati titles that persisted after reload.
 - PASS no audio was generated on page open, while typing, or on refresh. Chat history is kept per session. The mobile view (375 px) has no horizontal overflow. No blocking console errors.
 - PASS failure paths: denied mic permission, invalid type (415), oversized (413), short (422) and unauthenticated (401) audio. With an invalid key, STT, chat and TTS each showed a readable error, and typing and the planner kept working.
 - PASS Day 1 regression in the browser: manual goal and task were created, completed and still there after refresh.
 - Live provider calls this session: about 17 TTS, 16 STT, 25 chat, 30 plan generations and 25 translations. Provider credit charges are not visible from the API.
-- Not done by agent: a Day 2 run on the hosted Supabase account (no test credentials were used), Render/Vercel deployment, public GitHub push, demo video and event-page post.
+- PASS local run with the real `.env`: API `http://localhost:8000/health` 200, web `http://localhost:5173` and `/coach` 200, all routes listed, and voice/coach/plan routes return 401 without sign-in.
+- Pending, user steps: (1) run `202612260001_day_2_gujarati.sql` in the hosted SQL Editor; (2) do one voice test on the hosted account; (3) blank `.env.example`, then deploy to Render/Vercel and push to GitHub; (4) record and post the voice demo on the event page.
 - Known: the usage caps live in memory and reset when the API restarts. The live plan model is noisy; a retry and fallbacks are in place, but a rare 502 asks the user to retry. The uncommitted local `.env.example` contains real keys and passwords; keep it out of Git.
 - Next task: Day 3 awaits user approval.
