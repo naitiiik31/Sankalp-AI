@@ -170,3 +170,8 @@ textarea { resize: vertical; }
   .coach .actions .button { flex: 1 1 auto; }
   .chat-log { max-height: 46vh; }
 }
+.mic.recording { box-shadow: 0 0 0 3px #f3c9cd; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; animation: rec-pulse 1s ease-in-out infinite; }
+.countdown { font-variant-numeric: tabular-nums; font-size: 1.05rem; min-width: 2.6ch; text-align: right; }
+@keyframes rec-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
