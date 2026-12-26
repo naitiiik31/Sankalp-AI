@@ -1,26 +1,27 @@
 # Build status
 
-- Milestone: Day 1, v0.1 on `day-1`. Local release gate passed. Release tag `day-1-working`.
+- Milestone: Day 2, v0.2 on `day-2` (built from tag `day-1-working`). All Day 2 features are implemented and the local release gate passed. Local tag `day-2-working`. Public release steps are pending (see below).
 - Run API from the root with `python -m uvicorn backend.main:app --port 8000`.
 - Run web in `frontend` with `npm ci` and `npm run dev -- --port 5173 --strictPort`.
-- Web routes: `/`, `/goals`, `/goals/new`, `/goals/:id`, `/planner`, `/settings`.
-- API: `GET /health`, `/profile`, `/goals`, `/tasks`, `POST /goals/generate`, `POST /goals/approve`.
-- Added `frontend/`, `backend/`, `supabase/`, `README.md`, `.env.example`, and `.gitignore`.
-- Migration: `supabase/migrations/202612250001_day_1.sql`.
-- Server env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `FRONTEND_ORIGIN`.
+- Web routes: `/`, `/goals`, `/goals/new`, `/goals/:id`, `/planner`, `/coach`, `/settings`.
+- API: `GET /health`, `/profile`, `/goals`, `/tasks`, `POST /goals/generate`, `/goals/approve`, `/voice/transcribe`, `/voice/speak`, `/coach/chat`.
+- Day 2 added `backend/voice.py`, `backend/tests/test_day2.py`, `frontend/src/coach.jsx` and the Gujarati migration. Changed `sarvam.py`, `models.py`, `main.py`, `test_day1.py`, `data.js`, `forms.jsx`, `main.jsx`, `style.css` and `README.md`.
+- Migrations: `202612250001_day_1.sql`, then additive `202612260001_day_2_gujarati.sql` (adds Gujarati to the profile language check). PASS on a throwaway local Postgres: Gujarati rejected before, accepted after, existing rows kept, invalid values still rejected. Not yet applied to hosted Supabase.
+- Server env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `FRONTEND_ORIGIN`. Optional: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
 - Web env: `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
-- Tested URLs: `http://localhost:8000/health` (HTTP 200), `http://localhost:5173` (dev), `http://localhost:4173` (production preview).
-- PASS `python -m pytest backend -q` (12 tests with fixture providers). Verified auth and owner scoping, manual API flow with missing key, preview and approval request, capacity cap, quota, malformed and placeholder responses, 402/429, and timeout.
-- PASS isolated PostgreSQL migration with Supabase role/identity fixtures. Verified two-owner RLS, completion, atomic and idempotent approval, daily cap, Sunday rest, stale capacity rejection, quota, and cascade deletion.
-- PASS Chromium desktop/mobile startup and browser console. With fixture services on port 5174, verified login/logout, onboarding, manual goal and task flow with reload, task edit/delete, missing-key feedback, and preview/approve/reload.
-- PASS `npm run build`, npm audit (0 findings), and secret-pattern scan of files eligible for Git.
-- PASS configured dev and production sign-in screens in Chromium and API health after restarting with `.env`.
-- PASS live Sarvam through the website. Preview covered six dates within the 60-minute daily capacity and kept Sunday free. Approval created hosted goal, milestone and task rows, confirmed after reload. One repeat request returned an invalid plan and showed the safe error before a successful retry. Provider credit charges were unavailable.
-- PASS Supabase Auth settings endpoint HTTP 200. Browser and API use the same publishable key and project. Email confirmation is required.
-- PASS hosted migration executed in the Supabase SQL Editor with RLS enabled. All four tables and both planner RPCs reject unauthenticated requests.
-- PASS restarted frontend and backend after migration. Rechecked API health, allowed-origin CORS, authentication on generation/approval, 12 pytest tests and the production build.
-- PASS live Chromium login/logout, onboarding, manual goal and task creation, completion and reload. The two-account check rejected reads and edits through both FastAPI and hosted RLS.
-- PASS isolated key-disabled frontend and API. Generation showed a clear error and manual goal/task creation persisted. The primary servers retained their working configuration.
-- PASS browser consoles, cleanup of disposable planner records, and exact credential scan. Cleared copied credentials from `.env.example`. The configured `.env` remains ignored.
-- Render/Vercel HTTPS deployment and public GitHub publishing are pending. No hosting connection or Git publish target is configured.
-- Next task: Day 2 awaits user approval.
+- Models tested live: chat `sarvam-105b` (`reasoning_effort` low, 4000 max tokens), STT `saaras:v4` (`translit` for Roman Hinglish, `transcribe` for Hindi/English/Gujarati), TTS `bulbul:v3` speaker `shubh` (`hi-IN`, `en-IN`, `gu-IN`).
+- Languages tested live: Hinglish (Roman script), Hindi, English and Gujarati for STT, chat, TTS and plans. Hindi/Gujarati plans are made from an English copy of the goal, then titles are translated back with a script check; English is the fallback. Invalid plan JSON gets one retry. `...` and `Task N` titles are rejected.
+- PASS `python -m pytest backend -q`: 39 tests (12 Day 1 + 27 Day 2, mocked providers): auth, translit/Gujarati requests, invalid audio, provider errors, missing key, context limit, TTS cache, daily cap, plan translation and fallback, one retry, placeholder titles.
+- PASS `npm run build`. No new dependencies. Secret-pattern scan of the files to commit is clean.
+- PASS live Sarvam adapter smoke test (real provider, not mocks). For each of Hinglish, Hindi, English and Gujarati: TTS returned WAV, STT transcribed it correctly, and chat replied in the chosen language.
+- PASS Chrome E2E on `http://localhost:5174`: real FastAPI with live Sarvam, plus a local in-memory Supabase stand-in for auth and data. Hindi speech came from Bulbul through Chrome's fake mic. Tap-to-record, live STT, editable transcript (not auto-sent), live reply, Play gave live TTS, and repeat Play was served from cache. Use as goal prefilled the form; the live plan was generated and approved, with 6 tasks still there after reload.
+- PASS Chrome Hinglish/Gujarati E2E: Gujarati profile saved, Roman Hinglish transcript and reply, Gujarati transcript, reply, TTS, and an approved plan with Gujarati titles that persisted after reload.
+- PASS no audio was generated on page open, while typing, or on refresh. Chat history is kept per session. The mobile view (375 px) has no horizontal overflow. No blocking console errors.
+- PASS failure paths: denied mic permission, invalid type (415), oversized (413), short (422) and unauthenticated (401) audio. With an invalid key, STT, chat and TTS each showed a readable error, and typing and the planner kept working.
+- PASS tap-to-record (26 Dec): tap starts, countdown 20→0, second tap sends at once, auto-send at 20.1 s, repeated taps send once, Cancel and a tap during mic start discard, hidden tab sends once, recorder error and denied permission show safe errors, no overflow at 375 px while recording. Uploads in these checks were intercepted with a fixture reply; the live STT path passed separately.
+- PASS Day 1 regression in the browser: manual goal and task were created, completed and still there after refresh.
+- Live provider calls this session: about 17 TTS, 16 STT, 25 chat, 30 plan generations and 25 translations. Provider credit charges are not visible from the API.
+- PASS local run with the real `.env`: API `http://localhost:8000/health` 200, web `http://localhost:5173` and `/coach` 200, all routes listed, and voice/coach/plan routes return 401 without sign-in.
+- Pending, user steps: (1) run `202612260001_day_2_gujarati.sql` in the hosted SQL Editor; (2) do one voice test on the hosted account; (3) blank `.env.example`, then deploy to Render/Vercel and push to GitHub; (4) record and post the voice demo on the event page.
+- Known: the usage caps live in memory and reset when the API restarts. The live plan model is noisy; a retry and fallbacks are in place, but a rare 502 asks the user to retry. The uncommitted local `.env.example` contains real keys and passwords; keep it out of Git.
+- Next task: Day 3 awaits user approval.

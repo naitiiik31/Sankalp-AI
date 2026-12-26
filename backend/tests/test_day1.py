@@ -159,8 +159,10 @@ def test_provider_failure_never_saves(application, status, content, expected):
     client, calls, mock = application
     mock.update(sarvam_status=status, content=content)
     assert client.post("/goals/generate", json=GOAL).status_code == expected
+    # Invalid content gets one automatic retry (Day 2); HTTP errors and timeouts are not retried.
+    retries = 2 if status == 200 else 1
     assert [path for method, path in calls if method == "POST"] == [
-        "/rest/v1/rpc/claim_generation", "/v2/chat/completions",
+        "/rest/v1/rpc/claim_generation", *["/v2/chat/completions"] * retries,
     ]
 
 

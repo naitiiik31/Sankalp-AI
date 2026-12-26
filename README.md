@@ -1,10 +1,10 @@
 # Sankalp AI
 
-Day 1 goal planner with Supabase accounts, manual goal and task tracking, and a Sarvam first-week preview with explicit approval.
+Voice-first goal planner (v0.2). Day 1: Supabase accounts, manual goal and task tracking, and a Sarvam first-week plan preview with explicit approval. Day 2: a multilingual text and push-to-talk voice coach (Hinglish, Hindi, English, Gujarati).
 
 ## Setup
 
-Use Node 22.12+ and Python 3.11+. Create a Supabase project or run `supabase start` with the Supabase CLI and Docker from the repository root. Apply [the migration](supabase/migrations/202612250001_day_1.sql) in the hosted project's SQL Editor, or run `supabase migration up --local` for the local stack. Enable email/password authentication. Set the Supabase Site URL and allowed redirect URL to `http://localhost:5173` for local testing. With email confirmation enabled, follow the verification email before signing in. Local Supabase captures verification messages in its local mail UI.
+Use Node 22.12+ and Python 3.11+. Create a Supabase project or run `supabase start` with the Supabase CLI and Docker from the repository root. Apply the migrations in order in the hosted project's SQL Editor: [Day 1](supabase/migrations/202612250001_day_1.sql), then [Day 2 Gujarati](supabase/migrations/202612260001_day_2_gujarati.sql). Or or run `supabase migration up --local` for the local stack. Enable email/password authentication. Set the Supabase Site URL and allowed redirect URL to `http://localhost:5173` for local testing. With email confirmation enabled, follow the verification email before signing in. Local Supabase captures verification messages in its local mail UI.
 
 Copy `.env.example` to `.env`, then fill in `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (the local CLI's public anon key also works). Set `SARVAM_API_KEY` for live generation. Manual planning requires Supabase and works without a Sarvam key. The default model is `sarvam-105b` on the [Sarvam v2 chat endpoint](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2). The API reserves at most three calls per account and 15 globally per UTC day. Reservations include failed provider requests.
 
@@ -22,7 +22,7 @@ npm ci
 npm run dev -- --port 5173 --strictPort
 ```
 
-Open `http://localhost:5173`. API health is at `http://localhost:8000/health`. On macOS/Linux use `.venv/bin/python` for the Python commands.
+Open `http://localhost:5173` (voice coach at `/coach`). API health is at `http://localhost:8000/health`. On macOS/Linux use `.venv/bin/python` for the Python commands.
 
 ## Day 1 checks
 
@@ -33,8 +33,24 @@ Open `http://localhost:5173`. API health is at `http://localhost:8000/health`. O
 - Use account B's token to GET and PUT account A's task ID through `/tasks/{id}`. Expect 404. Verify Supabase RLS also hides account A's row from account B through the Data API.
 - Review the browser console on desktop and mobile widths. Record the final result in [BUILD_STATUS.md](BUILD_STATUS.md).
 
+## Day 2 voice coach
+
+- Open `/coach`. Pick Hinglish, Hindi, English or Gujarati, then type, or tap **Tap to record** and tap again to stop. Recording stops and sends by itself at 20 seconds with a visible countdown, and **Cancel** discards it (needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
+- API: `POST /voice/transcribe` (raw audio body, `?language=`), `POST /voice/speak`, `POST /coach/chat`. All require sign-in. The server keeps the Sarvam key.
+- Defaults: STT `saaras:v4` (`translit` mode gives Roman-script Hinglish), TTS `bulbul:v3` speaker `shubh`, chat `SARVAM_MODEL`. Optional overrides: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
+- Per-user daily caps (40 chat, 20 STT, 20 TTS; 10x globally) are kept in memory and reset when the API restarts.
+- Gujarati needs the Day 2 migration before a Gujarati profile can be saved. The coach's language picker works without it.
+- Hindi and Gujarati plans: the goal is planned from an English copy, then titles are translated back. If translation fails, the English plan is shown. Invalid plan JSON gets one automatic retry.
+
+## Day 2 checks
+
+- Run `python -m pytest backend` (39 tests) and `npm run build` in `frontend`.
+- On `/coach`, tap the mic, speak a Hindi goal and tap again (or wait for the 20-second auto-stop). Edit the transcript, press **Send**, then **Play**. Use **Use as goal**, generate and approve the plan, then reload and confirm it persists. Repeat in Hinglish, English and Gujarati.
+- Deny microphone permission, then check the error and that typing still works. Restart the API with an invalid `SARVAM_API_KEY` and check that STT, chat and Play show readable errors while the planner works.
+- At a narrow mobile width, confirm the coach is readable and that typing or refreshing never generates audio. Recheck the Day 1 create/complete/refresh path. Record results in [BUILD_STATUS.md](BUILD_STATUS.md).
+
 ## Deployment
 
-Use Render with the repository root, build command `pip install -r backend/requirements.txt` and start command `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`. Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL` and `FRONTEND_ORIGIN` there. Link Vercel to the `frontend` directory using Vite and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_API_URL` to the corresponding public values. Add the Vercel HTTPS origin in Supabase Auth. Verify the deployed login, API requests, and release checks before tagging.
+Use Render with the repository root, build command `pip install -r backend/requirements.txt` and start command `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`. Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL` and `FRONTEND_ORIGIN` there (optionally `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`). Browser microphone access needs the HTTPS site. Link Vercel to the `frontend` directory using Vite and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_API_URL` to the corresponding public values. Add the Vercel HTTPS origin in Supabase Auth. Verify the deployed login, API requests, and release checks before tagging.
 
-The Supabase publishable key is intended for the browser. Keep the Sarvam key server-side and out of Git.
+The Supabase publishable key is intended for the browser. Keep the Sarvam key server-side and out of Git. Keep `.env.example` blank; real values belong in the ignored `.env`.
