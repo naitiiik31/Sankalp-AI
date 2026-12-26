@@ -35,7 +35,7 @@ Open `http://localhost:5173` (voice coach at `/coach`). API health is at `http:/
 
 ## Day 2 voice coach
 
-- Open `/coach`. Pick Hinglish, Hindi, English or Gujarati, then type or hold **Hold to talk** (20-second cap; needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
+- Open `/coach`. Pick Hinglish, Hindi, English or Gujarati, then type, or tap **Tap to record** and tap again to stop. Recording stops and sends by itself at 20 seconds with a visible countdown, and **Cancel** discards it (needs HTTPS or localhost). Review and edit the transcript before **Send**. Audio is generated only when you press **Play**. **Use as goal** opens the goal form prefilled.
 - API: `POST /voice/transcribe` (raw audio body, `?language=`), `POST /voice/speak`, `POST /coach/chat`. All require sign-in. The server keeps the Sarvam key.
 - Defaults: STT `saaras:v4` (`translit` mode gives Roman-script Hinglish), TTS `bulbul:v3` speaker `shubh`, chat `SARVAM_MODEL`. Optional overrides: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
 - Per-user daily caps (40 chat, 20 STT, 20 TTS; 10x globally) are kept in memory and reset when the API restarts.
@@ -45,7 +45,7 @@ Open `http://localhost:5173` (voice coach at `/coach`). API health is at `http:/
 ## Day 2 checks
 
 - Run `python -m pytest backend` (39 tests) and `npm run build` in `frontend`.
-- On `/coach`, hold the mic and speak a Hindi goal. Edit the transcript, press **Send**, then **Play**. Use **Use as goal**, generate and approve the plan, then reload and confirm it persists. Repeat in Hinglish, English and Gujarati.
+- On `/coach`, tap the mic, speak a Hindi goal and tap again (or wait for the 20-second auto-stop). Edit the transcript, press **Send**, then **Play**. Use **Use as goal**, generate and approve the plan, then reload and confirm it persists. Repeat in Hinglish, English and Gujarati.
 - Deny microphone permission, then check the error and that typing still works. Restart the API with an invalid `SARVAM_API_KEY` and check that STT, chat and Play show readable errors while the planner works.
 - At a narrow mobile width, confirm the coach is readable and that typing or refreshing never generates audio. Recheck the Day 1 create/complete/refresh path. Record results in [BUILD_STATUS.md](BUILD_STATUS.md).
 

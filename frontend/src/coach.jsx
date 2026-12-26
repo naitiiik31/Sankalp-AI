@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Mic, Send, Square, Target, Volume2 } from 'lucide-react'
+import { Mic, Send, Target, Volume2, X } from 'lucide-react'
 import { api } from './data'
 import { ErrorNotice } from './forms'
 
@@ -35,58 +35,93 @@ export function Coach({ profile }) {
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState('')
   const recorder = useRef(null)
-  const held = useRef(false)
+  const session = useRef(null)  // the one active recording: { media, stream, started, discard, failed }
   const timer = useRef(null)
+  const autoStop = useRef(null)
   const player = useRef(null)
   const end = useRef(null)
 
   useEffect(() => { sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-20))) }, [messages])
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }) }, [messages, busy])
-  useEffect(() => () => { clearInterval(timer.current); recorder.current?.stream?.getTracks().forEach(t => t.stop()) }, [])
+  useEffect(() => {
+    // Stop recording if the user switches tab/app mid-recording; timers may be throttled while hidden.
+    const onHidden = () => { if (document.hidden) stopRecording() }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      clearInterval(timer.current); clearTimeout(autoStop.current)
+      stopRecording(true)
+    }
+  }, [])
 
   async function startRecording() {
-    held.current = true
-    if (busy) return
+    if (busy || session.current) return
     setError('')
     const type = recorderType()
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !type) {
       setError('Voice recording needs a current browser on HTTPS or localhost. You can type instead.')
       return
     }
+    const current = { discard: false, failed: false }
+    session.current = current
+    setBusy('starting')
+    const reset = message => {
+      if (session.current === current) session.current = null
+      setBusy('')
+      if (message) setError(message)
+    }
     let stream
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (failure) {
-      setError(micError(failure))
+      reset(micError(failure))
+      return
+    }
+    if (current.discard) { stream.getTracks().forEach(track => track.stop()); reset(); return }  // cancelled while starting
+    let media
+    try { media = new MediaRecorder(stream, { mimeType: type }) } catch {
+      stream.getTracks().forEach(track => track.stop())
+      reset('The microphone could not start. You can type your message instead.')
       return
     }
     const chunks = []
-    const media = new MediaRecorder(stream, { mimeType: type })
-    const started = Date.now()
+    Object.assign(current, { media, stream })
     media.ondataavailable = event => event.data.size && chunks.push(event.data)
-    media.onstop = () => {
+    media.onerror = () => {
+      current.failed = true
+      if (media.state !== 'inactive') media.stop()
+    }
+    media.onstop = () => {  // fires once per recorder, so audio is sent at most once
       stream.getTracks().forEach(track => track.stop())
       clearInterval(timer.current)
+      clearTimeout(autoStop.current)
       setSeconds(0)
-      void upload(new Blob(chunks, { type: type.split(';')[0] }), (Date.now() - started) / 1000)
+      if (current.failed) return reset('Recording failed. Try again, or type your message.')
+      if (current.discard) return reset()
+      if (session.current === current) session.current = null
+      void upload(new Blob(chunks, { type: type.split(';')[0] }), (Date.now() - current.started) / 1000)
     }
     recorder.current = media
-    setBusy('recording')
     media.start()
-    if (!held.current) { media.stop(); return }
+    current.started = Date.now()
+    setBusy('recording')
     setSeconds(0)
+    autoStop.current = setTimeout(() => stopRecording(), MAX_SECONDS * 1000)  // hard stop at exactly 20 s
     timer.current = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - started) / 1000)
+      const elapsed = Math.floor((Date.now() - current.started) / 1000)
       setSeconds(elapsed)
       if (elapsed >= MAX_SECONDS) stopRecording()
     }, 250)
   }
 
-  function stopRecording() {
-    held.current = false
-    if (recorder.current?.state === 'recording') recorder.current.stop()
+  // Stop and send; with discard=true, stop and throw the audio away. Safe to call repeatedly.
+  function stopRecording(discard = false) {
+    const current = session.current
+    if (!current) return
+    if (discard || !current.media) current.discard = true  // a tap while the mic is starting cancels
+    if (current.media?.state === 'recording') current.media.stop()
   }
 
   async function upload(blob, duration) {
-    if (duration < 0.7 || blob.size < 1000) { setBusy(''); setError('The recording was too short. Hold the button while you speak.'); return }
+    if (duration < 0.7 || blob.size < 1000) { setBusy(''); setError('The recording was too short. Tap the mic, speak, then tap again to stop.'); return }
     if (blob.size > MAX_BYTES || duration > MAX_SECONDS + 1) { setBusy(''); setError('The recording is too long. Keep it under 20 seconds.'); return }
     setBusy('transcribing')
     try {
@@ -148,10 +183,10 @@ export function Coach({ profile }) {
   }
 
   const recording = busy === 'recording'
-  const holdKeys = event => event.key === ' ' || event.key === 'Enter'
+  const micActive = recording || busy === 'starting'
   return <div className="page-stack coach">
     <div className="section-title">
-      <div className="stack coach-head"><h1>Voice coach</h1><p className="muted">Type, or hold the mic to speak for up to {MAX_SECONDS} seconds. Audio plays only when you press Play.</p></div>
+      <div className="stack coach-head"><h1>Voice coach</h1><p className="muted">Type, or tap the mic to record up to {MAX_SECONDS} seconds. Tap again to stop. Audio plays only when you press Play.</p></div>
       <label className="coach-language">Language<select value={language} disabled={!!busy} onChange={event => setLanguage(event.target.value)}>
         {LANGUAGES.map(name => <option key={name}>{name}</option>)}
       </select></label>
@@ -178,13 +213,14 @@ export function Coach({ profile }) {
       <label>Message<textarea rows="3" maxLength={1000} value={text} placeholder="e.g. Mujhe roz 30 minute English speaking practice karni hai"
         onChange={event => setText(event.target.value)} disabled={busy === 'recording' || busy === 'transcribing'} /></label>
       <div className="actions">
-        <button type="button" className={`button ${recording ? 'danger' : 'secondary'} mic`} aria-pressed={recording}
-          disabled={!!busy && !recording}
-          onPointerDown={event => { event.preventDefault(); void startRecording() }} onPointerUp={stopRecording} onPointerLeave={stopRecording}
-          onKeyDown={event => { if (holdKeys(event) && !event.repeat) { event.preventDefault(); void startRecording() } }}
-          onKeyUp={event => { if (holdKeys(event)) stopRecording() }} onContextMenu={event => event.preventDefault()}>
-          {recording ? <><Square size={16} />Release to stop · {MAX_SECONDS - seconds}s</> : <><Mic size={17} />{busy === 'transcribing' ? 'Transcribing…' : 'Hold to talk'}</>}
+        <button type="button" className={`button ${recording ? 'danger recording' : 'secondary'} mic`} aria-pressed={micActive}
+          aria-label={recording ? 'Stop recording and transcribe' : busy === 'starting' ? 'Cancel starting microphone' : 'Start recording'}
+          disabled={!!busy && !micActive} onClick={() => (session.current ? stopRecording() : startRecording())}>
+          {recording ? <><span className="rec-dot" aria-hidden="true" />Recording · <span role="timer" aria-live="off" className="countdown">{Math.max(0, MAX_SECONDS - seconds)}s</span> · Tap to stop</>
+            : busy === 'starting' ? <><Mic size={17} />Starting mic…</>
+            : <><Mic size={17} />{busy === 'transcribing' ? 'Transcribing…' : 'Tap to record'}</>}
         </button>
+        {recording && <button type="button" className="text-button" onClick={() => stopRecording(true)}><X size={15} />Cancel</button>}
         <button className="button primary" disabled={!!busy || !text.trim()}><Send size={16} />Send</button>
         {fromVoice && text.trim() && <button type="button" className="text-button" disabled={!!busy} onClick={() => useAsGoal(text)}><Target size={15} />Use as goal</button>}
       </div>
