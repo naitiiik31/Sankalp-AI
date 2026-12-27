@@ -1,14 +1,15 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, ArrowRight, CalendarDays, Check, CircleCheck, ClipboardList, Clock3,
-  Flag, LayoutGrid, LogOut, MessageCircle, Pencil, Plus, Settings, Target, Trash2,
+  AlertCircle, ArrowLeft, ArrowRight, CalendarDays, Check, CircleCheck, ClipboardList,
+  Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Trash2,
 } from 'lucide-react'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
 import { Coach } from './coach'
 import { RecoveryPanel } from './recovery'
+import { ThemeProvider, ThemeToggle } from './theme'
 import './style.css'
 
 const navigation = [
@@ -18,6 +19,29 @@ const navigation = [
   { to: '/coach', label: 'Coach', icon: MessageCircle },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
+
+function addDays(isoDate, delta) {
+  const date = new Date(`${isoDate}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + delta)
+  return date.toISOString().slice(0, 10)
+}
+
+function computeStreak(tasks, today) {
+  const completedDates = new Set(tasks.filter(t => t.status === 'completed').map(t => t.scheduled_date))
+  let cursor = completedDates.has(today) ? today : addDays(today, -1)
+  let streak = 0
+  while (completedDates.has(cursor)) {
+    streak += 1
+    cursor = addDays(cursor, -1)
+  }
+  return streak
+}
+
+function currentWeek(today) {
+  const day = new Date(`${today}T00:00:00Z`).getUTCDay()
+  const mondayOffset = day === 0 ? -6 : 1 - day
+  return Array.from({ length: 7 }, (_, i) => addDays(today, mondayOffset + i))
+}
 
 function ButtonLink({ to, children, secondary = false }) {
   return <Link to={to} className={`button ${secondary ? 'secondary' : 'primary'}`}>{children}</Link>
@@ -30,12 +54,12 @@ function Header({ title, description, children }) {
 }
 
 function Empty({ icon: Icon = ClipboardList, title, text, children }) {
-  return <div className="empty panel"><span className="tile-icon"><Icon size={23} /></span>
+  return <div className="empty panel"><span className="tile-icon"><Icon size={21} /></span>
     <h3>{title}</h3>{text && <p>{text}</p>}{children}
   </div>
 }
 
-function TaskList({ tasks, goals, onChanged, onEdit }) {
+function TaskList({ tasks, goals, today, onChanged, onEdit }) {
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState('')
 
@@ -61,19 +85,22 @@ function TaskList({ tasks, goals, onChanged, onEdit }) {
     <ul className="task-list panel">
       {ordered.map(task => {
         const done = task.status === 'completed'
-        return <li className="task-row" key={task.id}>
+        const isOverdue = !done && today && task.scheduled_date < today
+        return <li className={`task-row ${isOverdue ? 'is-overdue' : ''}`} key={task.id}>
           <button className={`task-check ${done ? 'done' : ''}`} type="button" disabled={!!busy}
             aria-label={`${done ? 'Reopen' : 'Complete'} ${task.title}`} onClick={() => change(task, 'PUT')}>
-            {done && <Check size={16} />}
+            {done && <Check size={14} strokeWidth={2.6} />}
           </button>
           <div className="task-content">
             <strong className={done ? 'struck' : ''}>{task.title}</strong>
-            <span>{goals?.find(goal => goal.id === task.goal_id)?.title || displayDate(task.scheduled_date)} · {task.estimated_minutes} min</span>
+            <span className="tabular">{goals?.find(goal => goal.id === task.goal_id)?.title || displayDate(task.scheduled_date)} · {task.estimated_minutes} min</span>
           </div>
+          {isOverdue && <span className="pill overdue">Overdue</span>}
+          {done && <span className="pill done">Done</span>}
           <span className={`pill ${task.priority}`}>{task.priority}</span>
           {onEdit && <>
-            <button className="icon-button" type="button" disabled={!!busy} aria-label={`Edit ${task.title}`} onClick={() => onEdit(task)}><Pencil size={16} /></button>
-            <button className="icon-button danger" type="button" disabled={!!busy} aria-label={`Delete ${task.title}`} onClick={() => change(task, 'DELETE')}><Trash2 size={16} /></button>
+            <button className="icon-button" type="button" disabled={!!busy} aria-label={`Edit ${task.title}`} onClick={() => onEdit(task)}><Pencil size={15} /></button>
+            <button className="icon-button danger" type="button" disabled={!!busy} aria-label={`Delete ${task.title}`} onClick={() => change(task, 'DELETE')}><Trash2 size={15} /></button>
           </>}
         </li>
       })}
@@ -85,48 +112,128 @@ function GoalCards({ goals, tasks }) {
   return <div className="goal-grid">{goals.map(goal => {
     const related = tasks.filter(task => task.goal_id === goal.id)
     const finished = related.filter(task => task.status === 'completed').length
+    const pct = related.length ? Math.round((finished / related.length) * 100) : 0
     return <Link className="panel goal-card" to={`/goals/${goal.id}`} key={goal.id}>
-      <div className="section-title"><span className="tile-icon"><Flag size={19} /></span><span className={`pill ${goal.priority}`}>{goal.priority}</span></div>
+      <div className="section-title">
+        <span className="tile-icon"><Flag size={18} /></span>
+        <span className="actions">
+          <span className={`pill ${goal.priority}`}>{goal.priority}</span>
+          {goal.status === 'completed' && <span className="pill done">Done</span>}
+        </span>
+      </div>
       <h3>{goal.title}</h3>
-      <p>Due {displayDate(goal.due_date)} · {goal.status === 'completed' ? 'Completed' : 'Active'}</p>
+      <p>Due {displayDate(goal.due_date)} · {goal.daily_minutes} min/day</p>
       <progress value={finished} max={related.length || 1} aria-label={`Progress for ${goal.title}`} />
-      <div className="section-title"><small>{finished} of {related.length} tasks complete</small><ArrowRight size={16} /></div>
+      <div className="goal-card-meta">
+        <small className="tabular">{finished} of {related.length} tasks ({pct}%)</small>
+        <ArrowRight size={15} className="muted" />
+      </div>
     </Link>
   })}</div>
 }
 
+function WeeklyChart({ tasks, today }) {
+  const weekDays = useMemo(() => currentWeek(today), [today])
+  const stats = useMemo(() => weekDays.map(date => {
+    const dayTasks = tasks.filter(t => t.scheduled_date === date)
+    const done = dayTasks.filter(t => t.status === 'completed').length
+    return {
+      date,
+      label: displayDate(date, { weekday: 'short' }),
+      total: dayTasks.length,
+      done,
+    }
+  }), [tasks, weekDays])
+  const maxTotal = Math.max(1, ...stats.map(d => d.total))
+
+  return <section className="panel stack" aria-label="Weekly progress">
+    <div className="section-title">
+      <div>
+        <h3>This week</h3>
+        <p className="muted">Completed vs scheduled tasks</p>
+      </div>
+      <Link to="/planner">View planner <ArrowRight size={14} /></Link>
+    </div>
+    <div className="week-chart">
+      {stats.map(day => {
+        const heightPct = day.total ? Math.max(8, Math.round((day.done / maxTotal) * 100)) : 0
+        return <div className={`week-col ${day.date === today ? 'today' : ''}`} key={day.date} title={`${day.date}: ${day.done}/${day.total} done`}>
+          <span className="week-count">{day.done}/{day.total}</span>
+          <div className="week-bar-track">
+            <div className="week-bar-fill" style={{ height: `${heightPct}%` }} />
+          </div>
+          <span className="week-label">{day.label}</span>
+        </div>
+      })}
+    </div>
+  </section>
+}
+
 function Dashboard({ profile, goals, tasks, reload, today }) {
   const todaysTasks = tasks.filter(task => task.scheduled_date === today)
-  const done = todaysTasks.filter(task => task.status === 'completed').length
-  const minutes = todaysTasks.reduce((total, task) => total + task.estimated_minutes, 0)
+  const doneToday = todaysTasks.filter(task => task.status === 'completed').length
+  const overdueCount = tasks.filter(task => task.status === 'pending' && task.scheduled_date < today).length
   const active = goals.filter(goal => goal.status === 'active')
+  const streak = useMemo(() => computeStreak(tasks, today), [tasks, today])
+
   return <div className="page-stack">
     <Header title="Dashboard" description={displayDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}>
-      <ButtonLink to="/goals/new"><Plus size={18} /> New goal</ButtonLink>
+      <ButtonLink to="/goals/new"><Plus size={17} /> New goal</ButtonLink>
     </Header>
+
     <section className="welcome">
-      <div><h2>Good to see you,<br />{profile.name}.</h2><p>See what’s planned for today and decide what to do next.</p></div>
-      <span className="welcome-art" aria-hidden="true"><Target strokeWidth={1} size={112} /></span>
+      <div className="welcome-copy">
+        <span className="welcome-eyebrow"><Sparkles size={13} /> Sankalp AI</span>
+        <h2>Welcome back, {profile.name}.</h2>
+        <p>
+          {overdueCount > 0
+            ? `You have ${overdueCount} overdue task${overdueCount === 1 ? '' : 's'}. Review a safe recovery plan or talk to your coach.`
+            : todaysTasks.length
+              ? `${doneToday} of ${todaysTasks.length} tasks done today. Stay steady with small steps.`
+              : 'No tasks scheduled today. Start a goal or talk to your voice coach.'}
+        </p>
+        <div className="welcome-actions">
+          <ButtonLink to="/coach"><Mic size={16} /> Open Voice Coach</ButtonLink>
+          {overdueCount > 0
+            ? <ButtonLink to="/planner" secondary><CalendarDays size={16} /> Recover missed tasks</ButtonLink>
+            : <ButtonLink to="/planner" secondary><CalendarDays size={16} /> Open Planner</ButtonLink>}
+        </div>
+      </div>
     </section>
+
     <div className="stats">
-      {[
-        [Target, 'Active goals', active.length],
-        [CircleCheck, 'Tasks done today', `${done} / ${todaysTasks.length}`],
-        [Clock3, 'Planned today', `${minutes} min`],
-      ].map(([Icon, label, value]) => <div className="panel stat" key={label}>
-        <span className="tile-icon"><Icon size={19} /></span><div><p>{label}</p><strong>{value}</strong></div>
-      </div>)}
+      <div className="panel stat">
+        <span className="tile-icon"><Target size={19} /></span>
+        <div><p>Active goals</p><strong>{active.length}</strong></div>
+      </div>
+      <div className="panel stat">
+        <span className="tile-icon"><CircleCheck size={19} /></span>
+        <div><p>Done today</p><strong>{doneToday} / {todaysTasks.length}</strong></div>
+      </div>
+      <div className={`panel stat ${overdueCount > 0 ? 'alert' : ''}`}>
+        <span className="tile-icon"><AlertCircle size={19} /></span>
+        <div><p>Overdue</p><strong>{overdueCount}</strong></div>
+      </div>
+      <div className="panel stat">
+        <span className="tile-icon"><Flame size={19} /></span>
+        <div><p>Streak</p><strong>{streak}d</strong></div>
+      </div>
     </div>
+
+    <div className="dashboard-grid">
+      <section className="stack">
+        <div className="section-title"><h2>Today’s priorities</h2><Link to="/planner">Open planner <ArrowRight size={14} /></Link></div>
+        {todaysTasks.length ? <TaskList tasks={todaysTasks} goals={goals} today={today} onChanged={reload} /> :
+          <Empty title="Nothing scheduled today" text="Add a task to a goal when you’re ready." />}
+      </section>
+      <WeeklyChart tasks={tasks} today={today} />
+    </div>
+
     <section className="stack">
-      <div className="section-title"><h2>Today’s tasks</h2><Link to="/planner">Open planner <ArrowRight size={15} /></Link></div>
-      {todaysTasks.length ? <TaskList tasks={todaysTasks} goals={goals} onChanged={reload} /> :
-        <Empty title="Nothing scheduled today" text="Add a task to a goal when you’re ready." />}
-    </section>
-    <section className="stack">
-      <div className="section-title"><h2>Active goals</h2><Link to="/goals">All goals <ArrowRight size={15} /></Link></div>
+      <div className="section-title"><h2>Active goals</h2><Link to="/goals">All goals <ArrowRight size={14} /></Link></div>
       {active.length ? <GoalCards goals={active} tasks={tasks} /> :
         <Empty icon={Target} title="Start with a goal" text="Create a goal to give your tasks a place to go.">
-          <ButtonLink to="/goals/new" secondary><Plus size={17} /> Create a goal</ButtonLink>
+          <ButtonLink to="/goals/new" secondary><Plus size={16} /> Create a goal</ButtonLink>
         </Empty>}
     </section>
   </div>
@@ -134,8 +241,8 @@ function Dashboard({ profile, goals, tasks, reload, today }) {
 
 function Goals({ goals, tasks }) {
   return <div className="page-stack">
-    <Header title="Goals" description="Set a deadline and break your work into tasks.">
-      <ButtonLink to="/goals/new"><Plus size={18} /> New goal</ButtonLink>
+    <Header title="Goals" description="Set a deadline, track milestones, and break work into realistic tasks.">
+      <ButtonLink to="/goals/new"><Plus size={17} /> New goal</ButtonLink>
     </Header>
     {goals.length ? <GoalCards goals={goals} tasks={tasks} /> :
       <Empty icon={Target} title="No goals yet" text="Create a goal manually or ask Sarvam for a first-week plan." />}
@@ -186,46 +293,94 @@ function GoalDetail({ goals, tasks, profile, reload, today }) {
     <Link className="back" to="/goals"><ArrowLeft size={16} /> All goals</Link>
     <Header title={goal.title} description={`${displayDate(goal.start_date)} – ${displayDate(goal.due_date)} · ${goal.daily_minutes} min/day · ${goal.status === 'completed' ? 'Completed' : 'Active'}`}>
       <div className="actions">
-        <button className="button secondary" onClick={() => setEditing(!editing)} disabled={busy}><Pencil size={16} /> Edit goal</button>
-        <button className="icon-button danger" aria-label="Delete goal" onClick={remove} disabled={busy}><Trash2 size={19} /></button>
+        <button className="button secondary" onClick={() => setEditing(!editing)} disabled={busy}><Pencil size={15} /> Edit goal</button>
+        <button className="icon-button danger" aria-label="Delete goal" onClick={remove} disabled={busy}><Trash2 size={18} /></button>
       </div>
     </Header>
     <ErrorNotice message={error} />
     {goal.description && <p className="description">{goal.description}</p>}
     {editing && <GoalForm goal={goal} profile={profile} onCancel={() => setEditing(false)}
       onSaved={() => { setEditing(false); return reload() }} />}
-    {milestones === null && !milestoneError && <p role="status">Loading milestones…</p>}
+    {milestones === null && !milestoneError && <p className="muted" role="status">Loading milestones…</p>}
     {milestoneError && <div className="stack"><ErrorNotice message={milestoneError} />
       <button className="button secondary" onClick={() => { setMilestoneError(''); setAttempt(attempt + 1) }}>Retry milestones</button>
     </div>}
     {!!milestones?.length && <section className="stack">
       <h2>Milestones</h2><ul className="panel milestone-list">
         {[...milestones].sort((a, b) => a.due_date.localeCompare(b.due_date)).map(item => <li key={item.id}>
-          <Flag size={16} /><strong>{item.title}</strong><span>{displayDate(item.due_date)}</span>
+          <Flag size={15} className="muted" /><strong>{item.title}</strong><span className="tabular">{displayDate(item.due_date)}</span>
         </li>)}
       </ul>
     </section>}
     <section className="stack">
       <div className="section-title"><h2>Tasks</h2>
-        <button className="button primary" onClick={() => setTaskForm({})}><Plus size={17} /> New task</button>
+        <button className="button primary" onClick={() => setTaskForm({})}><Plus size={16} /> New task</button>
       </div>
       {taskForm && <TaskForm key={taskForm.id ?? 'new'} task={taskForm.id ? taskForm : null} goal={goal} today={today}
         onCancel={() => setTaskForm(null)} onSaved={() => { setTaskForm(null); return reload() }} />}
-      {related.length ? <TaskList tasks={related} onChanged={reload} onEdit={setTaskForm} /> :
+      {related.length ? <TaskList tasks={related} today={today} onChanged={reload} onEdit={setTaskForm} /> :
         <Empty title="No tasks yet" text="Add the first step you want to take for this goal." />}
     </section>
   </div>
 }
 
 function Planner({ tasks, goals, profile, today, reload }) {
+  const [view, setView] = useState('list')
   const dates = [...new Set(tasks.map(task => task.scheduled_date))].sort()
+  const weekDates = useMemo(() => currentWeek(today), [today])
+
   return <div className="page-stack">
-    <Header title="Planner" description="Your scheduled tasks, grouped by day."><ButtonLink to="/goals" secondary><Target size={17} /> Manage goals</ButtonLink></Header>
+    <Header title="Planner" description="View scheduled capacity, overdue items, and safe backlog recovery.">
+      <div className="actions">
+        <div className="view-tabs" role="tablist" aria-label="Planner view">
+          <button type="button" role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>Daily</button>
+          <button type="button" role="tab" aria-selected={view === 'week'} className={view === 'week' ? 'active' : ''} onClick={() => setView('week')}>Weekly</button>
+        </div>
+        <ButtonLink to="/goals" secondary><Target size={16} /> Goals</ButtonLink>
+      </div>
+    </Header>
+
     <RecoveryPanel tasks={tasks} profile={profile} today={today} onApplied={reload} />
-    {dates.length ? dates.map(date => <section className="stack" key={date}>
-      <h2>{displayDate(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
-      <TaskList tasks={tasks.filter(task => task.scheduled_date === date)} goals={goals} onChanged={reload} />
-    </section>) : <Empty title="Your planner is empty" text="Add a task to a goal to see it here." />}
+
+    {view === 'week' ? (
+      <div className="planner-week-grid">
+        {weekDates.map(date => {
+          const dayTasks = tasks.filter(t => t.scheduled_date === date)
+          const booked = dayTasks.reduce((sum, t) => sum + t.estimated_minutes, 0)
+          const over = booked > profile.daily_minutes
+          return <section className="panel stack" key={date}>
+            <div className="day-header">
+              <h3>{displayDate(date, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>
+              <span className={`capacity-inline ${over ? 'over' : ''}`}>{booked}/{profile.daily_minutes}m</span>
+            </div>
+            {dayTasks.length ? (
+              <ul className="preview-list">
+                {dayTasks.map(t => (
+                  <li key={t.id}>
+                    <span className={t.status === 'completed' ? 'struck' : ''}>{t.title}</span>
+                    <span>{t.estimated_minutes}m</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="muted">Free day</p>}
+          </section>
+        })}
+      </div>
+    ) : dates.length ? dates.map(date => {
+      const dayTasks = tasks.filter(task => task.scheduled_date === date)
+      const booked = dayTasks.reduce((sum, t) => sum + t.estimated_minutes, 0)
+      const over = booked > profile.daily_minutes
+      return <section className="stack" key={date}>
+        <div className="day-header">
+          <h2>{displayDate(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+          <div className={`capacity-inline ${over ? 'over' : ''}`}>
+            <span>{booked} / {profile.daily_minutes} min</span>
+            <progress value={Math.min(booked, profile.daily_minutes)} max={profile.daily_minutes || 1} aria-label="Daily capacity" />
+          </div>
+        </div>
+        <TaskList tasks={dayTasks} goals={goals} today={today} onChanged={reload} />
+      </section>
+    }) : <Empty title="Your planner is empty" text="Add a task to a goal to see it here." />}
   </div>
 }
 
@@ -254,9 +409,15 @@ function Workspace({ session }) {
   }
 
   if (!data || !data.profile) return <div className="setup">
-    <div className="section-title"><Brand /><button className="text-button" onClick={signOut}><LogOut size={16} /> Sign out</button></div>
+    <div className="section-title">
+      <Brand />
+      <div className="actions">
+        <ThemeToggle compact />
+        <button className="text-button" onClick={signOut}><LogOut size={16} /> Sign out</button>
+      </div>
+    </div>
     <ErrorNotice message={error} />
-    {!data && (error ? <button className="button secondary" onClick={reload}>Retry</button> : <p role="status">Loading your workspace…</p>)}
+    {!data && (error ? <button className="button secondary" onClick={reload}>Retry</button> : <p className="muted" role="status">Loading your workspace…</p>)}
     {data && <><Header title="Set up your workspace" description="Set your daily availability and plan language." />
       <ProfileForm onSaved={profile => setData({ ...data, profile })} /></>}
   </div>
@@ -266,14 +427,26 @@ function Workspace({ session }) {
     <aside className="sidebar">
       <Link to="/" aria-label="Sankalp AI home"><Brand /></Link>
       <nav aria-label="Main navigation">{navigation.map(({ to, label, icon: Icon }) =>
-        <NavLink to={to} end={to === '/'} key={to}><Icon size={19} />{label}</NavLink>,
+        <NavLink to={to} end={to === '/'} key={to}><Icon size={18} strokeWidth={2} />{label}</NavLink>,
       )}</nav>
-      <div className="account">
-        <span className="avatar" aria-hidden="true">{data.profile.name.slice(0, 1).toUpperCase()}</span>
-        <div><strong>{data.profile.name}</strong><small>{session.user.email}</small></div>
-        <button type="button" className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={18} /></button>
+      <div className="sidebar-footer">
+        <ThemeToggle />
+        <div className="account">
+          <span className="avatar" aria-hidden="true">{data.profile.name.slice(0, 1).toUpperCase()}</span>
+          <div><strong>{data.profile.name}</strong><small>{session.user.email}</small></div>
+          <button type="button" className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={17} /></button>
+        </div>
       </div>
     </aside>
+
+    <header className="mobile-topbar">
+      <Link to="/" aria-label="Sankalp AI home"><Brand /></Link>
+      <div className="mobile-topbar-actions">
+        <ThemeToggle compact />
+        <button type="button" className="icon-button" aria-label="Sign out" onClick={signOut}><LogOut size={17} /></button>
+      </div>
+    </header>
+
     <main className="main-content">
       <ErrorNotice message={error} />
       {error && <button className="button secondary retry" onClick={reload}>Retry loading</button>}
@@ -289,12 +462,23 @@ function Workspace({ session }) {
         <Route path="/planner" element={<Planner {...props} />} />
         <Route path="/coach" element={<Coach profile={data.profile} onChanged={reload} />} />
         <Route path="/settings" element={<div className="page-stack">
-          <Header title="Settings" description="Manage the availability used for new plans." />
+          <Header title="Settings" description="Manage your availability, language, and appearance." />
+          <section className="panel stack form-panel">
+            <h3>Appearance</h3>
+            <p className="muted">Choose Light, Dark, or follow your device preference.</p>
+            <div><ThemeToggle /></div>
+          </section>
           <ProfileForm profile={data.profile} onSaved={profile => setData({ ...data, profile })} />
         </div>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </main>
+
+    <nav className="mobile-nav" aria-label="Mobile navigation">
+      {navigation.map(({ to, label, icon: Icon }) =>
+        <NavLink to={to} end={to === '/'} key={to}><Icon size={18} strokeWidth={2} />{label}</NavLink>,
+      )}
+    </nav>
   </div>
 }
 
@@ -309,4 +493,12 @@ function App() {
   return session ? <Workspace session={session} key={session.user.id} /> : <AuthScreen />
 }
 
-createRoot(document.getElementById('root')).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>)
+createRoot(document.getElementById('root')).render(
+  <StrictMode>
+    <ThemeProvider>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </ThemeProvider>
+  </StrictMode>,
+)

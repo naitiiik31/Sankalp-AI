@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Check, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowRight, CalendarCheck2, Check, Mic, Plus, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { api, auth, displayDate, localDate, timezone, weekdays } from './data'
+import { ThemeToggle } from './theme'
 
 export function ErrorNotice({ message }) {
   return message ? <p className="notice error" role="alert">{message}</p> : null
@@ -38,18 +39,31 @@ export function AuthScreen() {
   }
 
   return <div className="auth-layout">
-    <section className="auth-intro"><Brand />
-      <div><h1>Big goals.<br />Small steps.</h1><p>Turn what you want to do into a plan you can follow.</p></div>
-      <span className="auth-orbit" aria-hidden="true" />
+    <section className="auth-intro">
+      <Brand />
+      <div className="stack">
+        <h1>Big goals.<br />Small daily steps.</h1>
+        <p>Turn ambitious plans into a realistic schedule, talk to your multilingual voice coach, and recover smoothly when life interrupts.</p>
+        <ul className="auth-features">
+          <li><Mic size={16} /> Multilingual voice coach (Hinglish, Hindi, English, Gujarati)</li>
+          <li><CalendarCheck2 size={16} /> Deterministic schedule recovery with zero silent overload</li>
+          <li><ShieldCheck size={16} /> Preview and approve every AI change before saving</li>
+        </ul>
+      </div>
+      <small className="muted">Sankalp AI · Built for focused execution</small>
     </section>
     <main className="auth-main">
+      <div className="auth-theme-corner"><ThemeToggle compact /></div>
       <form className="auth-form stack" onSubmit={submit} key={String(register)}>
-        <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
-        <label>Email<input type="email" name="email" autoComplete="email" required /></label>
+        <div>
+          <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
+          <p className="muted">{register ? 'Start planning with realistic daily limits.' : 'Sign in to continue your streak.'}</p>
+        </div>
+        <label>Email<input type="email" name="email" autoComplete="email" placeholder="you@example.com" required /></label>
         <label>Password<input type="password" name="password" minLength={register ? 8 : 1}
-          autoComplete={register ? 'new-password' : 'current-password'} required /></label>
+          autoComplete={register ? 'new-password' : 'current-password'} placeholder="••••••••" required /></label>
         <ErrorNotice message={error || (!auth && 'Sign-in is unavailable until Supabase is configured.')} />
-        {notice && <p className="notice" role="status">{notice}</p>}
+        {notice && <p className="notice success" role="status">{notice}</p>}
         <button className="button primary" disabled={busy || !auth}>{busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}<ArrowRight size={16} /></button>
         <button type="button" className="text-button" disabled={busy} onClick={() => {
           setRegister(!register)

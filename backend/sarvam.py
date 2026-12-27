@@ -250,7 +250,11 @@ class Voice:
         })
         try:
             audio = data["audios"][0]
-            base64.b64decode(audio, validate=True)
+            if not isinstance(audio, str) or not audio.strip():
+                raise ValueError("Empty audio payload")
+            decoded = base64.b64decode(audio, validate=True)
+            if not decoded:
+                raise ValueError("Empty decoded audio")
             return audio
         except (KeyError, IndexError, TypeError, ValueError):
             raise HTTPException(502, "Sarvam audio returned an invalid response. Read the text reply instead.") from None

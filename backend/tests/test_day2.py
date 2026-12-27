@@ -219,3 +219,30 @@ def test_placeholder_titles_fail_validation(title):
     from backend.models import TaskDraft
     with pytest.raises(ValidationError):
         TaskDraft(title=title, estimated_minutes=30, priority="low")
+
+
+def test_speak_rejects_empty_audio_payload(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://supabase.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "public-fixture")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-fixture")
+    voice.usage.clear()
+    voice.audio_cache.clear()
+
+    def upstream(request):
+        if request.url.path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": "6f1c2f1e-2d0a-4b5e-9d55-1b9a6e0c1a01"})
+        if request.url.path == "/text-to-speech":
+            return httpx.Response(200, json={"request_id": "r", "audios": [""]})
+        return httpx.Response(404)
+
+    with TestClient(app) as client:
+        upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        app.state.http = upstream_client
+        res = client.post(
+            "/voice/speak",
+            json={"language": "Hindi", "text": "Namaste"},
+            headers={"Authorization": "Bearer user-a"},
+        )
+        client.portal.call(upstream_client.aclose)
+    assert res.status_code == 502
+    assert "invalid response" in res.json()["detail"].lower()

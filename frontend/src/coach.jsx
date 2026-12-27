@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, Mic, Send, Target, Volume2, X } from 'lucide-react'
+import { Check, Loader2, Mic, Pause, Play, RotateCcw, Send, Square, Target, Volume2, X } from 'lucide-react'
 import { api } from './data'
 import { ErrorNotice } from './forms'
 import { ProposalCard } from './recovery'
@@ -32,14 +32,18 @@ export function Coach({ profile, onChanged }) {
   })
   const [text, setText] = useState('')
   const [fromVoice, setFromVoice] = useState(false)
+  const [voiceState, setVoiceState] = useState('idle')  // 'idle' | 'recording' | 'processing' | 'completed'
   const [busy, setBusy] = useState('')
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState('')
+  const [audioState, setAudioState] = useState({ index: null, status: 'idle', error: '' })
   const recorder = useRef(null)
   const session = useRef(null)  // the one active recording: { media, stream, started, discard, failed }
   const timer = useRef(null)
   const autoStop = useRef(null)
   const player = useRef(null)
+  const submitting = useRef(false)
+  const textareaRef = useRef(null)
   const end = useRef(null)
 
   useEffect(() => { sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-20))) }, [messages])
@@ -47,10 +51,16 @@ export function Coach({ profile, onChanged }) {
   useEffect(() => {
     // Stop recording if the user switches tab/app mid-recording; timers may be throttled while hidden.
     const onHidden = () => { if (document.hidden) stopRecording() }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && session.current) stopRecording(true)
+    }
     document.addEventListener('visibilitychange', onHidden)
+    document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('visibilitychange', onHidden)
+      document.removeEventListener('keydown', onKeyDown)
       clearInterval(timer.current); clearTimeout(autoStop.current)
+      player.current?.pause()
       stopRecording(true)
     }
   }, [])
@@ -69,6 +79,7 @@ export function Coach({ profile, onChanged }) {
     const reset = message => {
       if (session.current === current) session.current = null
       setBusy('')
+      setVoiceState('idle')
       if (message) setError(message)
     }
     let stream
@@ -104,6 +115,7 @@ export function Coach({ profile, onChanged }) {
     media.start()
     current.started = Date.now()
     setBusy('recording')
+    setVoiceState('recording')
     setSeconds(0)
     autoStop.current = setTimeout(() => stopRecording(), MAX_SECONDS * 1000)  // hard stop at exactly 20 s
     timer.current = setInterval(() => {
@@ -122,14 +134,34 @@ export function Coach({ profile, onChanged }) {
   }
 
   async function upload(blob, duration) {
-    if (duration < 0.7 || blob.size < 1000) { setBusy(''); setError('The recording was too short. Tap the mic, speak, then tap again to stop.'); return }
-    if (blob.size > MAX_BYTES || duration > MAX_SECONDS + 1) { setBusy(''); setError('The recording is too long. Keep it under 20 seconds.'); return }
+    if (duration < 0.7 || blob.size < 1000) {
+      setBusy('')
+      setVoiceState('idle')
+      setError('The recording was too short. Tap the mic, speak, then tap again to stop.')
+      return
+    }
+    if (blob.size > MAX_BYTES || duration > MAX_SECONDS + 1) {
+      setBusy('')
+      setVoiceState('idle')
+      setError('The recording is too long. Keep it under 20 seconds.')
+      return
+    }
     setBusy('transcribing')
+    setVoiceState('processing')
     try {
       const result = await api(`/voice/transcribe?language=${language}`, 'POST', blob)
-      setText(result.transcript)
+      const transcript = typeof result?.transcript === 'string' ? result.transcript.trim() : ''
+      if (!transcript) {
+        setVoiceState('idle')
+        setError('No speech was recognized. Try speaking closer to the mic, or type your message.')
+        return
+      }
+      setText(transcript)
       setFromVoice(true)
+      setVoiceState('completed')
+      setTimeout(() => textareaRef.current?.focus(), 0)
     } catch (failure) {
+      setVoiceState('idle')
       setError(`${failure.message} Your typed messages still work.`)
     } finally {
       setBusy('')
@@ -137,13 +169,15 @@ export function Coach({ profile, onChanged }) {
   }
 
   async function send(event) {
-    event.preventDefault()
+    event?.preventDefault?.()
     const content = text.trim()
-    if (!content || busy) return
+    if (!content || busy || submitting.current) return
+    submitting.current = true
     const next = [...messages, { role: 'user', content }]
     setMessages(next)
     setText('')
     setFromVoice(false)
+    setVoiceState('idle')
     setBusy('thinking')
     setError('')
     try {
@@ -164,6 +198,7 @@ export function Coach({ profile, onChanged }) {
     } catch (failure) {
       setError(`${failure.message} Your goals and planner still work.`)
     } finally {
+      submitting.current = false
       setBusy('')
     }
   }
@@ -240,24 +275,61 @@ export function Coach({ profile, onChanged }) {
     }
   }
 
-  async function play(message, index) {
+  function attachPlayer(audioEl, index) {
+    audioEl.onplay = () => setAudioState({ index, status: 'playing', error: '' })
+    audioEl.onpause = () => setAudioState(curr => (
+      curr.index === index && !audioEl.ended ? { index, status: 'paused', error: '' } : curr
+    ))
+    audioEl.onended = () => setAudioState({ index, status: 'ended', error: '' })
+    audioEl.onerror = () => setAudioState({ index, status: 'error', error: 'Audio playback failed. Read the text reply instead.' })
+  }
+
+  async function play(message, index, { replay = false } = {}) {
     setError('')
     const key = `${message.language ?? language}|${message.content}`
     try {
+      // Resume existing paused player for the same message without refetching.
+      if (!replay && audioState.index === index && audioState.status === 'paused' && player.current) {
+        await player.current.play()
+        return
+      }
       if (!audioCache.has(key)) {
         setBusy(`audio-${index}`)
-        const { audio } = await api('/voice/speak', 'POST', { language: message.language ?? language, text: message.content })
-        const bytes = Uint8Array.from(atob(audio), c => c.charCodeAt(0))
+        setAudioState({ index, status: 'loading', error: '' })
+        const response = await api('/voice/speak', 'POST', { language: message.language ?? language, text: message.content })
+        const audioData = typeof response?.audio === 'string' ? response.audio.trim() : ''
+        if (!audioData) throw new Error('Audio could not be generated (empty response).')
+        const bytes = Uint8Array.from(atob(audioData), c => c.charCodeAt(0))
+        if (!bytes.length) throw new Error('Audio could not be generated (empty audio).')
         audioCache.set(key, URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })))
       }
-      player.current?.pause()
-      player.current = new Audio(audioCache.get(key))
-      await player.current.play()
+      if (player.current) {
+        player.current.pause()
+        player.current.currentTime = 0
+      }
+      const nextPlayer = new Audio(audioCache.get(key))
+      attachPlayer(nextPlayer, index)
+      player.current = nextPlayer
+      await nextPlayer.play()
     } catch (failure) {
-      setError(failure?.name === 'NotAllowedError' ? 'The browser blocked playback. Tap Play again.' : `${failure.message} Read the text reply instead.`)
+      const msg = failure?.name === 'NotAllowedError'
+        ? 'The browser blocked playback. Press Play again.'
+        : `${failure.message} Read the text reply instead.`
+      setAudioState({ index, status: 'error', error: msg })
     } finally {
       setBusy('')
     }
+  }
+
+  function pauseAudio() {
+    player.current?.pause()
+  }
+
+  function clearConversation() {
+    player.current?.pause()
+    player.current = null
+    setAudioState({ index: null, status: 'idle', error: '' })
+    setMessages([])
   }
 
   function useAsGoal(content) {
@@ -313,9 +385,50 @@ export function Coach({ profile, onChanged }) {
           }}
         />}
         <div className="actions">
-          {message.role === 'assistant' && <button type="button" className="text-button" disabled={!!busy} onClick={() => play(message, index)}>
-            <Volume2 size={15} />{busy === `audio-${index}` ? 'Preparing audio…' : 'Play'}
-          </button>}
+          {message.role === 'assistant' && (() => {
+            const isThis = audioState.index === index
+            const isLoading = busy === `audio-${index}` || (isThis && audioState.status === 'loading')
+            const isPlaying = isThis && audioState.status === 'playing'
+            const isPaused = isThis && audioState.status === 'paused'
+            const isEnded = isThis && audioState.status === 'ended'
+            const otherBusy = !!busy && !isLoading
+            return <>
+              {isLoading ? (
+                <button type="button" className="text-button" disabled aria-busy="true">
+                  <Loader2 size={15} className="spin" />Generating audio…
+                </button>
+              ) : isPlaying ? (
+                <>
+                  <button type="button" className="text-button" onClick={pauseAudio} aria-label="Pause spoken response">
+                    <Pause size={15} />Pause
+                  </button>
+                  <button type="button" className="text-button" disabled={otherBusy} onClick={() => play(message, index, { replay: true })} aria-label="Replay spoken response">
+                    <RotateCcw size={15} />Replay
+                  </button>
+                </>
+              ) : isPaused ? (
+                <>
+                  <button type="button" className="text-button" disabled={otherBusy} onClick={() => play(message, index)} aria-label="Resume spoken response">
+                    <Play size={15} />Resume
+                  </button>
+                  <button type="button" className="text-button" disabled={otherBusy} onClick={() => play(message, index, { replay: true })} aria-label="Replay spoken response">
+                    <RotateCcw size={15} />Replay
+                  </button>
+                </>
+              ) : isEnded ? (
+                <button type="button" className="text-button" disabled={otherBusy} onClick={() => play(message, index, { replay: true })} aria-label="Replay spoken response">
+                  <RotateCcw size={15} />Replay
+                </button>
+              ) : (
+                <button type="button" className="text-button" disabled={otherBusy} onClick={() => play(message, index)} aria-label="Play spoken response">
+                  <Volume2 size={15} />Play
+                </button>
+              )}
+              {isThis && audioState.status === 'error' && audioState.error && (
+                <span className="audio-error" role="alert">{audioState.error}</span>
+              )}
+            </>
+          })()}
           {message.role === 'user' && <button type="button" className="text-button" disabled={!!busy} onClick={() => useAsGoal(message.content)}>
             <Target size={15} />Use as goal
           </button>}
@@ -324,21 +437,45 @@ export function Coach({ profile, onChanged }) {
       {busy === 'thinking' && <p className="muted" role="status">Coach is replying…</p>}
       <div ref={end} />
     </section>
-    {messages.length > 0 && <button type="button" className="text-button clear-chat" disabled={!!busy} onClick={() => setMessages([])}>Clear conversation</button>}
+    {messages.length > 0 && <button type="button" className="text-button clear-chat" disabled={!!busy} onClick={clearConversation}>Clear conversation</button>}
     <form className="panel stack" onSubmit={send}>
-      {fromVoice && <p className="notice" role="status">Check the transcript and edit it if needed. Nothing is sent until you press Send.</p>}
-      <label>Message<textarea rows="3" maxLength={1000} value={text} placeholder="e.g. Mujhe roz 30 minute English speaking practice karni hai"
-        onChange={event => setText(event.target.value)} disabled={busy === 'recording' || busy === 'transcribing'} /></label>
+      <div className="voice-status-row" role="status" aria-live="polite">
+        <span className={`voice-badge state-${voiceState}`}>
+          {voiceState === 'recording' ? <><span className="rec-dot badge-dot" aria-hidden="true" />Recording</>
+            : voiceState === 'processing' ? <><Loader2 size={13} className="spin" />Processing</>
+            : voiceState === 'completed' ? <><Check size={13} />Transcript ready</>
+            : 'Idle · Ready to record'}
+        </span>
+        {voiceState === 'recording' && <small className="muted">Tap Stop when finished, or press Esc to cancel.</small>}
+        {voiceState === 'processing' && <small className="muted">Transcribing your voice with Saaras…</small>}
+        {voiceState === 'completed' && fromVoice && <small className="muted">Edit the text below if needed, then press Send.</small>}
+      </div>
+      <label>Message
+        <textarea ref={textareaRef} rows="3" maxLength={1000} value={text}
+          placeholder="e.g. Mujhe roz 30 minute English speaking practice karni hai"
+          onChange={event => {
+            setText(event.target.value)
+            if (voiceState === 'completed' && !event.target.value.trim()) setVoiceState('idle')
+          }}
+          onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && text.trim() && !busy) {
+              event.preventDefault()
+              void send(event)
+            }
+          }}
+          disabled={busy === 'recording' || busy === 'transcribing'} />
+      </label>
       <div className="actions">
         <button type="button" className={`button ${recording ? 'danger recording' : 'secondary'} mic`} aria-pressed={micActive}
-          aria-label={recording ? 'Stop recording and transcribe' : busy === 'starting' ? 'Cancel starting microphone' : 'Start recording'}
+          aria-label={recording ? 'Stop recording and transcribe' : busy === 'starting' ? 'Cancel starting microphone' : 'Start voice recording'}
           disabled={!!busy && !micActive} onClick={() => (session.current ? stopRecording() : startRecording())}>
-          {recording ? <><span className="rec-dot" aria-hidden="true" />Recording · <span role="timer" aria-live="off" className="countdown">{Math.max(0, MAX_SECONDS - seconds)}s</span> · Tap to stop</>
-            : busy === 'starting' ? <><Mic size={17} />Starting mic…</>
-            : <><Mic size={17} />{busy === 'transcribing' ? 'Transcribing…' : 'Tap to record'}</>}
+          {recording ? <><Square size={15} />Stop · <span role="timer" aria-live="off" className="countdown">{Math.max(0, MAX_SECONDS - seconds)}s</span></>
+            : busy === 'starting' ? <><Loader2 size={16} className="spin" />Starting mic…</>
+            : busy === 'transcribing' ? <><Loader2 size={16} className="spin" />Processing…</>
+            : <><Mic size={17} />Record</>}
         </button>
-        {recording && <button type="button" className="text-button" onClick={() => stopRecording(true)}><X size={15} />Cancel</button>}
-        <button className="button primary" disabled={!!busy || !text.trim()}><Send size={16} />Send</button>
+        {recording && <button type="button" className="text-button" onClick={() => stopRecording(true)} aria-label="Cancel recording"><X size={15} />Cancel</button>}
+        <button className="button primary" disabled={!!busy || !text.trim()} aria-label="Send message"><Send size={16} />{busy === 'thinking' ? 'Sending…' : 'Send'}</button>
         {fromVoice && text.trim() && <button type="button" className="text-button" disabled={!!busy} onClick={() => useAsGoal(text)}><Target size={15} />Use as goal</button>}
       </div>
     </form>
