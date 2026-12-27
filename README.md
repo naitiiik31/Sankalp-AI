@@ -1,10 +1,10 @@
 # Sankalp AI
 
-Voice-first goal planner (v0.2). Day 1: Supabase accounts, manual goal and task tracking, and a Sarvam first-week plan preview with explicit approval. Day 2: a multilingual text and push-to-talk voice coach (Hinglish, Hindi, English, Gujarati).
+Voice-first goal planner (v0.3). Day 1: Supabase accounts, manual goal and task tracking, and a Sarvam first-week plan preview with explicit approval. Day 2: a multilingual text and push-to-talk voice coach (Hinglish, Hindi, English, Gujarati). Day 3: agentic voice/text actions with preview/confirm, dated check-ins, and a deterministic missed-task recovery scheduler.
 
 ## Setup
 
-Use Node 22.12+ and Python 3.11+. Create a Supabase project or run `supabase start` with the Supabase CLI and Docker from the repository root. Apply the migrations in order in the hosted project's SQL Editor: [Day 1](supabase/migrations/202612250001_day_1.sql), then [Day 2 Gujarati](supabase/migrations/202612260001_day_2_gujarati.sql). Or or run `supabase migration up --local` for the local stack. Enable email/password authentication. Set the Supabase Site URL and allowed redirect URL to `http://localhost:5173` for local testing. With email confirmation enabled, follow the verification email before signing in. Local Supabase captures verification messages in its local mail UI.
+Use Node 22.12+ and Python 3.11+. Create a Supabase project or run `supabase start` with the Supabase CLI and Docker from the repository root. Apply the migrations in order in the hosted project's SQL Editor: [Day 1](supabase/migrations/202612250001_day_1.sql), [Day 2 Gujarati](supabase/migrations/202612260001_day_2_gujarati.sql), then [Day 3 Agent](supabase/migrations/202612270001_day_3_agent.sql). Or run `supabase migration up --local` for the local stack. Enable email/password authentication. Set the Supabase Site URL and allowed redirect URL to `http://localhost:5173` for local testing. With email confirmation enabled, follow the verification email before signing in. Local Supabase captures verification messages in its local mail UI.
 
 Copy `.env.example` to `.env`, then fill in `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (the local CLI's public anon key also works). Set `SARVAM_API_KEY` for live generation. Manual planning requires Supabase and works without a Sarvam key. The default model is `sarvam-105b` on the [Sarvam v2 chat endpoint](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2). The API reserves at most three calls per account and 15 globally per UTC day. Reservations include failed provider requests.
 
@@ -48,6 +48,21 @@ Open `http://localhost:5173` (voice coach at `/coach`). API health is at `http:/
 - On `/coach`, tap the mic, speak a Hindi goal and tap again (or wait for the 20-second auto-stop). Edit the transcript, press **Send**, then **Play**. Use **Use as goal**, generate and approve the plan, then reload and confirm it persists. Repeat in Hinglish, English and Gujarati.
 - Deny microphone permission, then check the error and that typing still works. Restart the API with an invalid `SARVAM_API_KEY` and check that STT, chat and Play show readable errors while the planner works.
 - At a narrow mobile width, confirm the coach is readable and that typing or refreshing never generates audio. Recheck the Day 1 create/complete/refresh path. Record results in [BUILD_STATUS.md](BUILD_STATUS.md).
+
+## Day 3 agent & recovery
+
+- `/coach` uses `POST /coach/action` to route voice/text commands to allowlisted intents: `create_goal`, `create_task`, `complete_task`, `view_progress`, `propose_reschedule`, or `chat`.
+- All writes return a **preview** first and require explicit **Confirm** (no direct LLM database mutations). Ambiguous task/goal matches return clarification choices. **Reject** leaves your data unchanged.
+- `/planner` includes a **Recovery check-in** panel (works even if Sarvam is unavailable) to log a dated check-in (reason, tomorrow’s available minutes) and generate an explainable recovery plan.
+- The deterministic Python scheduler (`backend/scheduler.py`) ranks missed tasks by priority, deadline, and optional dependencies (`tasks.depends_on_task_id`), preserves completed tasks, rest days, goal deadlines, and daily limits across goals, schedules whole tasks within a bounded horizon, and lists unplaceable tasks in `unscheduled` with reasons.
+- API: `POST /coach/action`, `GET/POST /check-ins`, `GET /schedule`, `GET /schedule/history`, `POST /schedule/propose`, `POST /schedule/{id}/approve`, `POST /schedule/{id}/reject`. Approval verifies owner, pending status, expiry, snapshot freshness, revalidates constraints, applies atomically via `apply_schedule_proposal`, logs history, and is idempotent on repeat calls.
+
+## Day 3 checks
+
+- Run `python -m pytest backend` (51 tests: 12 Day 1 + 27 Day 2 + 12 Day 3) and `npm run build` in `frontend`.
+- In Hindi on `/coach`, create one task, confirm, complete it by voice, and refresh to verify persistence. Reject one proposed write (no DB change). Test an ambiguous task name and verify clarification is requested.
+- Say “I missed three days; I have one hour tomorrow.” Inspect before/after dates, reasons, and per-day capacity. Reject once, regenerate, approve, and verify changed dates persist.
+- Verify the manual Recovery check-in panel on `/planner` works when `SARVAM_API_KEY` is unset. Record results in [BUILD_STATUS.md](BUILD_STATUS.md).
 
 ## Deployment
 
