@@ -5,6 +5,7 @@ import {
   AlertCircle, ArrowLeft, ArrowRight, CalendarDays, Check, CircleCheck, ClipboardList,
   Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Trash2,
 } from 'lucide-react'
+import { completionFillPercentage } from './chart'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
 import { Coach } from './coach'
@@ -144,7 +145,6 @@ function WeeklyChart({ tasks, today }) {
       done,
     }
   }), [tasks, weekDays])
-  const maxTotal = Math.max(1, ...stats.map(d => d.total))
 
   return <section className="panel stack" aria-label="Weekly progress">
     <div className="section-title">
@@ -156,7 +156,7 @@ function WeeklyChart({ tasks, today }) {
     </div>
     <div className="week-chart">
       {stats.map(day => {
-        const heightPct = day.total ? Math.max(8, Math.round((day.done / maxTotal) * 100)) : 0
+        const heightPct = completionFillPercentage(day.done, day.total)
         return <div className={`week-col ${day.date === today ? 'today' : ''}`} key={day.date} title={`${day.date}: ${day.done}/${day.total} done`}>
           <span className="week-count">{day.done}/{day.total}</span>
           <div className="week-bar-track">
@@ -348,17 +348,17 @@ function Planner({ tasks, goals, profile, today, reload }) {
           const dayTasks = tasks.filter(t => t.scheduled_date === date)
           const booked = dayTasks.reduce((sum, t) => sum + t.estimated_minutes, 0)
           const over = booked > profile.daily_minutes
-          return <section className="panel stack" key={date}>
+          return <section className="panel stack week-day-card" key={date}>
             <div className="day-header">
               <h3>{displayDate(date, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>
               <span className={`capacity-inline ${over ? 'over' : ''}`}>{booked}/{profile.daily_minutes}m</span>
             </div>
             {dayTasks.length ? (
-              <ul className="preview-list">
+              <ul className="week-task-list">
                 {dayTasks.map(t => (
-                  <li key={t.id}>
-                    <span className={t.status === 'completed' ? 'struck' : ''}>{t.title}</span>
-                    <span>{t.estimated_minutes}m</span>
+                  <li className="week-task-row" key={t.id}>
+                    <span className={`week-task-title ${t.status === 'completed' ? 'struck' : ''}`} title={t.title}>{t.title}</span>
+                    <span className="week-task-duration">{t.estimated_minutes}m</span>
                   </li>
                 ))}
               </ul>
