@@ -8,6 +8,7 @@ import {
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
 import { Coach } from './coach'
+import { RecoveryPanel } from './recovery'
 import './style.css'
 
 const navigation = [
@@ -216,10 +217,11 @@ function GoalDetail({ goals, tasks, profile, reload, today }) {
   </div>
 }
 
-function Planner({ tasks, goals, reload }) {
+function Planner({ tasks, goals, profile, today, reload }) {
   const dates = [...new Set(tasks.map(task => task.scheduled_date))].sort()
   return <div className="page-stack">
     <Header title="Planner" description="Your scheduled tasks, grouped by day."><ButtonLink to="/goals" secondary><Target size={17} /> Manage goals</ButtonLink></Header>
+    <RecoveryPanel tasks={tasks} profile={profile} today={today} onApplied={reload} />
     {dates.length ? dates.map(date => <section className="stack" key={date}>
       <h2>{displayDate(date, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
       <TaskList tasks={tasks.filter(task => task.scheduled_date === date)} goals={goals} onChanged={reload} />
@@ -285,7 +287,7 @@ function Workspace({ session }) {
         </div>} />
         <Route path="/goals/:id" element={<GoalDetail {...props} />} />
         <Route path="/planner" element={<Planner {...props} />} />
-        <Route path="/coach" element={<Coach profile={data.profile} />} />
+        <Route path="/coach" element={<Coach profile={data.profile} onChanged={reload} />} />
         <Route path="/settings" element={<div className="page-stack">
           <Header title="Settings" description="Manage the availability used for new plans." />
           <ProfileForm profile={data.profile} onSaved={profile => setData({ ...data, profile })} />

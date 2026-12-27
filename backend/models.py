@@ -61,6 +61,7 @@ class Task(BaseModel):
     estimated_minutes: Minutes
     priority: Priority = "medium"
     status: Literal["pending", "completed"] = "pending"
+    depends_on_task_id: UUID | None = None
 
 
 class TaskDraft(BaseModel):

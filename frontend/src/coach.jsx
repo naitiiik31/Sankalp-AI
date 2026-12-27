@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Mic, Send, Target, Volume2, X } from 'lucide-react'
+import { Check, Mic, Send, Target, Volume2, X } from 'lucide-react'
 import { api } from './data'
 import { ErrorNotice } from './forms'
+import { ProposalCard } from './recovery'
 
 const LANGUAGES = ['Hinglish', 'Hindi', 'English', 'Gujarati']
 const MAX_SECONDS = 20
@@ -23,7 +24,7 @@ function micError(failure) {
   return 'The microphone could not start. You can type your message instead.'
 }
 
-export function Coach({ profile }) {
+export function Coach({ profile, onChanged }) {
   const navigate = useNavigate()
   const [language, setLanguage] = useState(LANGUAGES.includes(profile.language) ? profile.language : 'Hinglish')
   const [messages, setMessages] = useState(() => {
@@ -148,10 +149,90 @@ export function Coach({ profile }) {
     try {
       const recent = next.slice(-6).map(({ role, content: body }) => ({ role, content: body }))
       while (recent[0]?.role === 'assistant') recent.shift()
-      const { reply } = await api('/coach/chat', 'POST', { language, messages: recent })
-      setMessages([...next, { role: 'assistant', content: reply, language }])
+      const result = await api('/coach/action', 'POST', { language, messages: recent })
+      setMessages([...next, {
+        role: 'assistant',
+        content: result.reply,
+        language,
+        action: result.action,
+        status: result.status,
+        pendingAction: result.pending_action,
+        proposal: result.proposal,
+        progress: result.progress,
+        candidates: result.candidates,
+      }])
     } catch (failure) {
       setError(`${failure.message} Your goals and planner still work.`)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function updateMessage(index, patch) {
+    setMessages(current => current.map((msg, i) => (i === index ? { ...msg, ...patch } : msg)))
+  }
+
+  async function confirmAction(message, index) {
+    const action = message.pendingAction
+    if (!action || busy) return
+    setBusy(`action-${index}`)
+    setError('')
+    try {
+      if (action.type === 'create_goal') {
+        await api('/goals', 'POST', action.payload)
+      } else if (action.type === 'create_task') {
+        await api('/tasks', 'POST', action.payload)
+      } else if (action.type === 'complete_task') {
+        await api(`/tasks/${action.task_id}`, 'PUT', action.payload)
+      }
+      if (onChanged) await onChanged()
+      updateMessage(index, { status: 'confirmed' })
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function rejectAction(index) {
+    updateMessage(index, { status: 'rejected' })
+  }
+
+  function pickCandidate(message, index, candidate) {
+    if (message.action === 'complete_task') {
+      updateMessage(index, {
+        status: 'preview',
+        candidates: undefined,
+        pendingAction: {
+          type: 'complete_task',
+          task_id: candidate.id,
+          payload: {
+            goal_id: candidate.goal_id,
+            title: candidate.title,
+            scheduled_date: candidate.scheduled_date,
+            estimated_minutes: candidate.estimated_minutes,
+            priority: candidate.priority || 'medium',
+            status: 'completed',
+          },
+          summary: `Mark “${candidate.title}” as completed`,
+        },
+      })
+    } else if (message.action === 'create_task') {
+      setText(`Add task to ${candidate.title}: `)
+    }
+  }
+
+  async function regenerateProposal(index, oldProposal) {
+    setBusy(`regen-${index}`)
+    setError('')
+    try {
+      const next = await api('/schedule/propose', 'POST', {
+        tomorrow_minutes: oldProposal.tomorrow_minutes,
+        reason: oldProposal.reason || '',
+      })
+      updateMessage(index, { proposal: next })
+    } catch (failure) {
+      setError(failure.message)
     } finally {
       setBusy('')
     }
@@ -195,6 +276,40 @@ export function Coach({ profile }) {
       {!messages.length && <p className="muted">Tell the coach what you keep putting off, or describe a goal you want to plan.</p>}
       {messages.map((message, index) => <div className={`bubble ${message.role}`} key={index}>
         <p>{message.content}</p>
+        {message.pendingAction && <div className="action-preview stack">
+          <strong>{message.pendingAction.summary}</strong>
+          {message.status === 'preview' && <div className="actions">
+            <button type="button" className="button primary" disabled={!!busy} onClick={() => confirmAction(message, index)}>
+              <Check size={15} />{busy === `action-${index}` ? 'Saving…' : 'Confirm'}
+            </button>
+            <button type="button" className="button secondary" disabled={!!busy} onClick={() => rejectAction(index)}>
+              <X size={15} />Reject
+            </button>
+          </div>}
+          {message.status === 'confirmed' && <p className="notice" role="status">Saved to your planner.</p>}
+          {message.status === 'rejected' && <p className="muted" role="status">Cancelled — nothing was changed.</p>}
+        </div>}
+        {message.candidates?.length > 0 && <div className="candidate-list">
+          {message.candidates.map(item => <button type="button" className="button secondary" key={item.id}
+            disabled={!!busy} onClick={() => pickCandidate(message, index, item)}>
+            {item.title}{item.scheduled_date ? ` (${item.scheduled_date})` : ''}
+          </button>)}
+        </div>}
+        {message.progress && <div className="capacity-grid progress-grid">
+          <div className="capacity-chip"><strong>{message.progress.today_done} / {message.progress.today_total}</strong><span>Today</span></div>
+          <div className="capacity-chip"><strong>{message.progress.overdue_tasks}</strong><span>Overdue</span></div>
+          <div className="capacity-chip"><strong>{message.progress.active_goals}</strong><span>Active goals</span></div>
+          <div className="capacity-chip"><strong>{message.progress.completion_rate_pct ?? '—'}{message.progress.completion_rate_pct !== null ? '%' : ''}</strong><span>Completed</span></div>
+        </div>}
+        {message.proposal && <ProposalCard
+          proposal={message.proposal}
+          busyExternal={busy === `regen-${index}`}
+          onRegenerate={() => regenerateProposal(index, message.proposal)}
+          onUpdated={async updated => {
+            updateMessage(index, { proposal: updated })
+            if (updated.status === 'approved' && onChanged) await onChanged()
+          }}
+        />}
         <div className="actions">
           {message.role === 'assistant' && <button type="button" className="text-button" disabled={!!busy} onClick={() => play(message, index)}>
             <Volume2 size={15} />{busy === `audio-${index}` ? 'Preparing audio…' : 'Play'}
