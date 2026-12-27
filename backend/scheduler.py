@@ -71,12 +71,31 @@ def _topological_sort(missed: list[dict], all_by_id: dict[str, dict], goal_due: 
     return ordered, []
 
 
+def overdue_tasks(tasks: list[dict], today: date, *, goal_id: str | None = None) -> list[dict]:
+    """Single source of truth for overdue detection.
+
+    A task is overdue only if status == 'pending' and scheduled_date < today.
+    Today's tasks, future tasks, and completed tasks are never overdue.
+    """
+    target_goal = str(goal_id) if goal_id is not None else None
+    result = []
+    for task in tasks:
+        if task.get("status") != "pending":
+            continue
+        if target_goal is not None and str(task.get("goal_id")) != target_goal:
+            continue
+        if date.fromisoformat(str(task["scheduled_date"])) < today:
+            result.append(task)
+    return result
+
+
 def propose_recovery(
     profile: dict,
     goals: list[dict],
     tasks: list[dict],
     today: date,
     *,
+    goal_id: str | None = None,
     tomorrow_minutes: int | None = None,
     horizon_days: int = 14,
     missed_task_ids: list[str] | None = None,
@@ -85,6 +104,7 @@ def propose_recovery(
     """Deterministic single-scheduler backlog recovery.
 
     - Preserves completed tasks, rest days, goal deadlines, and daily limits across goals.
+    - When `goal_id` is given, only reschedules pending tasks belonging to that goal.
     - Schedules whole tasks (no splitting) within [today, today + horizon_days - 1].
     - Never silently drops tasks or extends deadlines; unplaceable tasks are returned in `unscheduled`.
     """
@@ -93,6 +113,7 @@ def propose_recovery(
     rest_days = set(profile.get("rest_days") or [])
     tomorrow = today + timedelta(days=1)
     horizon_end = today + timedelta(days=horizon_days - 1)
+    scoped_goal = str(goal_id) if goal_id is not None else None
 
     goal_due: dict[str, date] = {str(g["id"]): date.fromisoformat(str(g["due_date"])) for g in goals}
     all_by_id: dict[str, dict] = {str(t["id"]): t for t in tasks}
@@ -101,13 +122,12 @@ def propose_recovery(
         wanted = {str(tid) for tid in missed_task_ids}
         missed = [
             t for t in tasks
-            if str(t["id"]) in wanted and t.get("status") == "pending"
+            if str(t["id"]) in wanted
+            and t.get("status") == "pending"
+            and (scoped_goal is None or str(t.get("goal_id")) == scoped_goal)
         ]
     else:
-        missed = [
-            t for t in tasks
-            if t.get("status") == "pending" and date.fromisoformat(str(t["scheduled_date"])) < today
-        ]
+        missed = overdue_tasks(tasks, today, goal_id=scoped_goal)
 
     missed_ids = {str(t["id"]) for t in missed}
 

@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -8,7 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from .models import Goal, Priority, Profile, Task
 from .sarvam import Voice
-from .scheduler import compute_snapshot_hash, propose_recovery
+from .scheduler import compute_snapshot_hash, overdue_tasks, propose_recovery
 from .store import Store, verified_store
 from .voice import Language, Message, claim
 
@@ -32,6 +33,28 @@ def _normalize(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+_FILLER_TOKENS = {
+    # English
+    "a", "an", "the", "my", "this", "that", "one", "task", "tasks", "work", "item",
+    "it", "complete", "completed", "done", "finish", "finished", "mark", "as", "please",
+    "can", "you", "could", "i", "have", "has", "had", "is", "was", "to", "for", "of",
+    "in", "on", "me", "just", "now", "today", "already",
+    # Hinglish / Hindi (Romanized)
+    "mera", "meri", "mere", "woh", "wo", "wahi", "ye", "yeh", "yahi", "wala", "wali",
+    "wale", "kar", "karo", "kardo", "karna", "kr", "krdo", "do", "de", "dijiye", "ho",
+    "gaya", "gayi", "gaye", "hua", "hui", "hue", "khatam", "pura", "poora", "poori",
+    "abhi", "aaj", "bhai", "yaar", "ek", "koi", "bhi", "na", "hai", "hain",
+    "ko", "ka", "ki", "ke", "se",
+}
+
+
+def _distinctive_tokens(text: str) -> set[str]:
+    return {
+        tok for tok in re.findall(r"[^\W_]+", text.lower())
+        if len(tok) >= 2 and tok not in _FILLER_TOKENS
+    }
+
+
 def _match_by_title(query: str, items: list[dict]) -> list[dict]:
     q = _normalize(query)
     if not q:
@@ -42,30 +65,101 @@ def _match_by_title(query: str, items: list[dict]) -> list[dict]:
     contains = [item for item in items if q in _normalize(item["title"]) or _normalize(item["title"]) in q]
     if contains:
         return contains
-    q_tokens = {tok for tok in q.split() if len(tok) >= 2}
+    q_tokens = _distinctive_tokens(q)
     if not q_tokens:
         return []
-    scored = []
-    for item in items:
-        t_tokens = set(_normalize(item["title"]).split())
-        overlap = len(q_tokens & t_tokens)
-        if overlap:
-            scored.append((overlap, item))
-    scored.sort(key=lambda pair: -pair[0])
-    if not scored:
-        return []
-    top = scored[0][0]
-    return [item for score, item in scored if score == top]
+    return [item for item in items if q_tokens <= _distinctive_tokens(item["title"])]
+
+
+def _task_candidate(task: dict) -> dict:
+    return {
+        "id": task["id"],
+        "goal_id": task["goal_id"],
+        "title": task["title"],
+        "scheduled_date": task["scheduled_date"],
+        "estimated_minutes": task["estimated_minutes"],
+        "priority": task.get("priority", "medium"),
+        "status": task["status"],
+    }
+
+
+def _is_latin_message(text: str) -> bool:
+    return bool(re.search(r"[a-zA-Z]", text)) and not bool(re.search(r"[\u0900-\u0D7F]", text))
+
+
+def _is_grounded_in_message(task: dict, user_message: str, user_tokens: set[str]) -> bool:
+    """True only if the user's message actually mentions a distinctive part of the task title."""
+    norm_title = _normalize(task["title"])
+    norm_msg = _normalize(user_message)
+    if norm_title and norm_title in norm_msg:
+        return True
+    task_tokens = _distinctive_tokens(task["title"])
+    return bool(user_tokens & task_tokens)
+
+
+def _resolve_complete_task(query: str, user_message: str, pending: list[dict]) -> tuple[str, list[dict]]:
+    """Safely resolve a complete_task request against owned pending tasks.
+
+    Returns (outcome, matches) where outcome is one of: 'match', 'clarify', 'not_found'.
+    Never guesses when the user's request is vague or matches multiple tasks.
+    """
+    if not pending:
+        return "not_found", []
+
+    query = query.strip()
+    user_tokens = _distinctive_tokens(user_message)
+    latin = _is_latin_message(user_message)
+
+    # Vague Latin/Hinglish command (e.g. "Mera woh wala task complete kar do."): never guess.
+    if latin and not user_tokens:
+        return "clarify", pending[:5]
+
+    if latin and user_tokens:
+        msg_matches = _match_by_title(" ".join(user_tokens), pending)
+        if not query:
+            if len(msg_matches) == 1:
+                return "match", msg_matches
+            if len(msg_matches) > 1:
+                return "clarify", msg_matches[:5]
+            return "not_found", []
+
+        query_matches = _match_by_title(query, pending)
+        if len(query_matches) > 1:
+            return "clarify", query_matches[:5]
+
+        if len(query_matches) == 1:
+            chosen = query_matches[0]
+            # Reject an LLM guess that is not grounded in what the user actually said.
+            if not _is_grounded_in_message(chosen, user_message, user_tokens):
+                if len(msg_matches) > 1:
+                    return "clarify", msg_matches[:5]
+                if len(msg_matches) == 1:
+                    return "match", msg_matches
+                return "not_found", []
+            # If the user's own wording matches multiple tasks, do not trust LLM narrowing.
+            if len(msg_matches) > 1:
+                return "clarify", msg_matches[:5]
+            return "match", query_matches
+
+        # query matched nothing among pending tasks; do not guess another task.
+        return "not_found", []
+
+    # Non-Latin script (e.g. Devanagari/Gujarati): require explicit task_title from LLM.
+    if not query:
+        return "clarify", pending[:5]
+    query_matches = _match_by_title(query, pending)
+    if not query_matches:
+        return "not_found", []
+    if len(query_matches) > 1:
+        return "clarify", query_matches[:5]
+    return "match", query_matches
 
 
 def _progress_summary(goals: list[dict], tasks: list[dict], today: date) -> dict:
     active_goals = sum(1 for g in goals if g.get("status") == "active")
     completed_tasks = sum(1 for t in tasks if t.get("status") == "completed")
     pending_tasks = sum(1 for t in tasks if t.get("status") == "pending")
-    overdue_tasks = sum(
-        1 for t in tasks
-        if t.get("status") == "pending" and date.fromisoformat(str(t["scheduled_date"])) < today
-    )
+    overdue = overdue_tasks(tasks, today)
     today_tasks = [t for t in tasks if str(t["scheduled_date"]) == today.isoformat()]
     today_done = sum(1 for t in today_tasks if t.get("status") == "completed")
     total = completed_tasks + pending_tasks
@@ -74,7 +168,7 @@ def _progress_summary(goals: list[dict], tasks: list[dict], today: date) -> dict
         "active_goals": active_goals,
         "completed_tasks": completed_tasks,
         "pending_tasks": pending_tasks,
-        "overdue_tasks": overdue_tasks,
+        "overdue_tasks": len(overdue),
         "today_done": today_done,
         "today_total": len(today_tasks),
         "completion_rate_pct": rate,
@@ -83,8 +177,13 @@ def _progress_summary(goals: list[dict], tasks: list[dict], today: date) -> dict
 
 def _compact_context(profile: dict, goals: list[dict], tasks: list[dict], today: date) -> dict:
     active_goals = [g for g in goals if g.get("status") == "active"][:8]
+    goal_titles = {str(g["id"]): g["title"] for g in goals}
     pending = [t for t in tasks if t.get("status") == "pending"]
-    overdue = [t for t in pending if date.fromisoformat(str(t["scheduled_date"])) < today]
+    overdue = overdue_tasks(tasks, today)
+    overdue_by_goal: dict[str, int] = {}
+    for t in overdue:
+        label = goal_titles.get(str(t["goal_id"]), str(t["goal_id"]))
+        overdue_by_goal[label] = overdue_by_goal.get(label, 0) + 1
     recent_done = [t for t in tasks if t.get("status") == "completed"][:5]
     return {
         "today": today.isoformat(),
@@ -92,13 +191,15 @@ def _compact_context(profile: dict, goals: list[dict], tasks: list[dict], today:
         "daily_minutes": profile.get("daily_minutes"),
         "rest_days": profile.get("rest_days", []),
         "active_goals": [
-            {"title": g["title"], "due_date": g["due_date"], "priority": g.get("priority", "medium")}
+            {"id": g["id"], "title": g["title"], "due_date": g["due_date"], "priority": g.get("priority", "medium")}
             for g in active_goals
         ],
         "overdue_count": len(overdue),
+        "overdue_by_goal": overdue_by_goal,
         "pending_tasks": [
             {
                 "title": t["title"],
+                "goal_title": goal_titles.get(str(t["goal_id"]), ""),
                 "date": t["scheduled_date"],
                 "minutes": t["estimated_minutes"],
                 "priority": t.get("priority", "medium"),
@@ -109,6 +210,19 @@ def _compact_context(profile: dict, goals: list[dict], tasks: list[dict], today:
     }
 
 
+def _resolve_goal_for_recovery(goal_title: str, goals: list[dict]) -> tuple[str, list[dict]]:
+    """Resolve an optional goal filter for recovery strictly against owned goals."""
+    query = goal_title.strip()
+    if not query:
+        return "none", []
+    matches = _match_by_title(query, goals)
+    if not matches:
+        return "not_found", []
+    if len(matches) > 1:
+        return "clarify", matches[:5]
+    return "match", matches
+
+
 class CheckInRequest(BaseModel):
     check_in_date: date | None = None
     missed_task_ids: list[UUID] = Field(default_factory=list, max_length=50)
@@ -117,6 +231,7 @@ class CheckInRequest(BaseModel):
 
 
 class ProposeRequest(BaseModel):
+    goal_id: UUID | None = None
     tomorrow_minutes: int | None = Field(default=None, ge=0, le=720)
     horizon_days: int = Field(default=14, ge=1, le=30)
     missed_task_ids: list[UUID] | None = Field(default=None, max_length=50)
@@ -136,6 +251,7 @@ async def _create_proposal(
     tasks: list[dict],
     today: date,
     *,
+    goal_id: str | None = None,
     tomorrow_minutes: int | None = None,
     horizon_days: int = 14,
     missed_task_ids: list[str] | None = None,
@@ -147,6 +263,7 @@ async def _create_proposal(
         goals,
         tasks,
         today,
+        goal_id=goal_id,
         tomorrow_minutes=tomorrow_minutes,
         horizon_days=horizon_days,
         missed_task_ids=missed_task_ids,
@@ -227,6 +344,11 @@ async def propose_schedule(body: ProposeRequest, db: Database):
     if check_in_id:
         await db.one("check_ins", id=f"eq.{check_in_id}")
 
+    scoped_goal_id = None
+    if body.goal_id is not None:
+        await db.one("goals", id=f"eq.{body.goal_id}")
+        scoped_goal_id = str(body.goal_id)
+
     missed_ids = [str(tid) for tid in body.missed_task_ids] if body.missed_task_ids is not None else None
     return await _create_proposal(
         db,
@@ -234,6 +356,7 @@ async def propose_schedule(body: ProposeRequest, db: Database):
         goals,
         tasks,
         today,
+        goal_id=scoped_goal_id,
         tomorrow_minutes=body.tomorrow_minutes,
         horizon_days=body.horizon_days,
         missed_task_ids=missed_ids,
@@ -277,6 +400,14 @@ async def approve_schedule(proposal_id: UUID, db: Database):
     current_hash = compute_snapshot_hash(profile, goals, tasks)
     if current_hash != proposal["snapshot_hash"]:
         raise HTTPException(409, "Your tasks or availability changed. Generate a fresh recovery plan.")
+
+    tasks_by_id = {str(t["id"]): t for t in tasks}
+    for change in proposal.get("changes") or []:
+        task_row = tasks_by_id.get(str(change.get("task_id")))
+        if not task_row or task_row.get("status") != "pending":
+            raise HTTPException(409, "A task in this proposal is no longer pending. Generate a fresh recovery plan.")
+        if str(task_row.get("goal_id")) != str(change.get("goal_id")):
+            raise HTTPException(409, "A task's goal changed since this proposal was created. Generate a fresh recovery plan.")
 
     tomorrow = user_today(profile) + timedelta(days=1)
     result = await db.send(
@@ -341,13 +472,66 @@ async def coach_action(body: ActionRequest, db: Database):
     if action == "propose_reschedule":
         if not profile:
             return {"action": "chat", "status": "ok", "reply": "Complete onboarding first so I know your daily limits."}
+
+        raw_goal_title = args.get("goal_title")
+        goal_title = str(raw_goal_title).strip() if isinstance(raw_goal_title, str) else ""
+        goal_outcome, goal_matches = _resolve_goal_for_recovery(goal_title, goals)
+        if goal_outcome == "not_found":
+            return {
+                "action": "propose_reschedule",
+                "status": "not_found",
+                "reply": f"I could not find a goal matching “{goal_title}”. Please pick one of your goals.",
+                "requires_confirmation": False,
+                "candidates": [{"id": g["id"], "title": g["title"]} for g in goals[:5]],
+            }
+        if goal_outcome == "clarify":
+            names = ", ".join(f"“{g['title']}”" for g in goal_matches)
+            return {
+                "action": "propose_reschedule",
+                "status": "clarify",
+                "reply": f"Multiple goals match “{goal_title}”. Which goal should I analyze? {names}",
+                "requires_confirmation": False,
+                "candidates": [{"id": g["id"], "title": g["title"]} for g in goal_matches],
+            }
+
+        scoped_goal = goal_matches[0] if goal_outcome == "match" else None
+        scoped_goal_id = str(scoped_goal["id"]) if scoped_goal else None
+
+        # Use the single shared deterministic overdue helper (strictly scheduled_date < today & pending).
+        missed = overdue_tasks(tasks, today, goal_id=scoped_goal_id)
+        pending_in_scope = [
+            t for t in tasks
+            if t.get("status") == "pending"
+            and (scoped_goal_id is None or str(t.get("goal_id")) == scoped_goal_id)
+        ]
+
+        if not missed:
+            scope_label = f" in “{scoped_goal['title']}”" if scoped_goal else ""
+            claimed_raw = args.get("missed_days")
+            claimed_note = (
+                f" Your message mentioned {int(claimed_raw)} missed day(s), but your planner has no overdue incomplete tasks before {today.isoformat()}."
+                if isinstance(claimed_raw, (int, float)) and int(claimed_raw) > 0
+                else ""
+            )
+            return {
+                "action": "propose_reschedule",
+                "status": "ok",
+                "reply": (
+                    f"No overdue tasks were found{scope_label} as of {today.isoformat()} "
+                    f"({len(pending_in_scope)} pending, 0 overdue). Today's and future tasks are not overdue.{claimed_note} "
+                    "If you want to reschedule specific upcoming tasks, tell me which dates or tasks to move."
+                ),
+                "requires_confirmation": False,
+                "overdue_count": 0,
+                "goal_id": scoped_goal_id,
+            }
+
         tm_raw = args.get("tomorrow_minutes")
         tomorrow_minutes = int(tm_raw) if isinstance(tm_raw, (int, float)) and 0 <= int(tm_raw) <= 720 else None
         reason = str(args.get("reason") or body.messages[-1].content).strip()[:500]
-        missed_ids = [
-            str(t["id"]) for t in tasks
-            if t.get("status") == "pending" and date.fromisoformat(str(t["scheduled_date"])) < today
-        ]
+        missed_ids = [str(t["id"]) for t in missed]
+        distinct_dates = sorted({str(t["scheduled_date"]) for t in missed})
+
         check_in_row = (await db.send("POST", "check_ins", data={
             "owner": str(db.owner),
             "check_in_date": today.isoformat(),
@@ -361,47 +545,61 @@ async def coach_action(body: ActionRequest, db: Database):
             goals,
             tasks,
             today,
+            goal_id=scoped_goal_id,
             tomorrow_minutes=tomorrow_minutes,
+            missed_task_ids=missed_ids,
             reason=reason,
             check_in_id=check_in_row["id"],
+        )
+
+        scope_label = f" in “{scoped_goal['title']}”" if scoped_goal else ""
+        claimed_raw = args.get("missed_days")
+        discrepancy = ""
+        if isinstance(claimed_raw, (int, float)) and int(claimed_raw) > len(distinct_dates):
+            discrepancy = (
+                f" Note: you mentioned {int(claimed_raw)} missed day(s), "
+                f"but only {len(distinct_dates)} past date(s) have incomplete tasks."
+            )
+        grounded_reply = (
+            f"Found {len(missed)} overdue task(s) across {len(distinct_dates)} past date(s){scope_label}.{discrepancy} "
+            "Review the recovery proposal below and approve or reject it."
         )
         return {
             "action": "propose_reschedule",
             "status": "preview",
-            "reply": reply,
+            "reply": grounded_reply,
             "requires_confirmation": True,
+            "overdue_count": len(missed),
+            "goal_id": scoped_goal_id,
             "proposal": proposal,
             "check_in": check_in_row,
         }
 
     if action == "complete_task":
-        query = str(args.get("task_title") or body.messages[-1].content).strip()
+        raw_title = args.get("task_title")
+        query = str(raw_title).strip() if isinstance(raw_title, str) else ""
         pending = [t for t in tasks if t.get("status") == "pending"]
-        matches = _match_by_title(query, pending)
-        if not matches:
+        outcome, matches = _resolve_complete_task(query, body.messages[-1].content, pending)
+        if outcome == "not_found":
             return {
                 "action": "complete_task",
                 "status": "not_found",
-                "reply": reply if len(reply) > 10 else "I could not find a matching pending task. Please name it clearly.",
-                "candidates": [{"id": t["id"], "title": t["title"], "scheduled_date": t["scheduled_date"]} for t in pending[:5]],
+                "reply": (
+                    "I could not find a matching pending task. Please name the task you completed."
+                    if not pending else
+                    "I could not find a matching pending task. Please tell me the exact task name."
+                ),
+                "requires_confirmation": False,
+                "candidates": [_task_candidate(t) for t in pending[:5]],
             }
-        if len(matches) > 1:
+        if outcome == "clarify":
+            names = ", ".join(f"“{t['title']}”" for t in matches)
             return {
                 "action": "complete_task",
                 "status": "clarify",
-                "reply": "Multiple tasks match that name. Which one did you complete?",
-                "candidates": [
-                    {
-                        "id": t["id"],
-                        "goal_id": t["goal_id"],
-                        "title": t["title"],
-                        "scheduled_date": t["scheduled_date"],
-                        "estimated_minutes": t["estimated_minutes"],
-                        "priority": t.get("priority", "medium"),
-                        "status": t["status"],
-                    }
-                    for t in matches[:5]
-                ],
+                "reply": f"Which task did you mean? Please pick one: {names}",
+                "requires_confirmation": False,
+                "candidates": [_task_candidate(t) for t in matches],
             }
         target = matches[0]
         return {

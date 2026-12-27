@@ -219,6 +219,8 @@ export function Coach({ profile, onChanged }) {
       })
     } else if (message.action === 'create_task') {
       setText(`Add task to ${candidate.title}: `)
+    } else if (message.action === 'propose_reschedule') {
+      setText(`Propose a recovery plan for goal ${candidate.title}`)
     }
   }
 

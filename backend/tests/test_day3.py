@@ -366,3 +366,270 @@ def test_coach_action_create_complete_ambiguous_progress_and_reschedule(env):
     assert body["proposal"]["status"] == "pending" and len(body["proposal"]["changes"]) == 2
     assert len(db["check_ins"]) >= 1
     assert all(t["scheduled_date"] < state["today"].isoformat() for t in db["tasks"])  # NOT mutated yet
+
+
+def test_ambiguous_complete_task_never_guesses_even_if_llm_picks_one(env):
+    """Regression: 'Mera woh wala task complete kar do.' must clarify, never select an arbitrary task."""
+    client, db, state = env
+    # Simulate the exact bug: LLM guesses one real pending task from context.
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Maine preview bana diya hai.",
+        "args": {"task_title": "Python loops practice"},
+    }
+    r = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "Mera woh wala task complete kar do."}]},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "clarify"
+    assert body["requires_confirmation"] is False
+    assert "pending_action" not in body
+    assert len(body["candidates"]) == 2
+    assert "Python loops practice" in body["reply"]
+    assert "Python functions practice" in body["reply"]
+    assert all(t["status"] == "pending" for t in db["tasks"])
+
+
+def test_ambiguous_partial_match_rejects_llm_narrowing(env):
+    """If user says 'Python practice ho gaya', backend must clarify even if LLM narrows to one task."""
+    client, db, state = env
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Confirm karein.",
+        "args": {"task_title": "Python loops practice"},
+    }
+    r = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "Python practice ho gaya"}]},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "clarify"
+    assert "pending_action" not in body
+    assert len(body["candidates"]) == 2
+    assert all(t["status"] == "pending" for t in db["tasks"])
+
+
+def test_complete_task_not_found_and_rejects_hallucinated_llm_guess(env):
+    client, db, state = env
+    # LLM hallucinates an unrelated pending task for a task that doesn't exist.
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Confirm karein.",
+        "args": {"task_title": "Python loops practice"},
+    }
+    r = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "React routing complete kar do"}]},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "not_found"
+    assert body["requires_confirmation"] is False
+    assert "pending_action" not in body
+    assert "could not find" in body["reply"].lower()
+    assert all(t["status"] == "pending" for t in db["tasks"])
+
+
+def test_complete_task_unique_match_and_explicit_selection_flow(env):
+    client, db, state = env
+    # Step 1: vague command -> clarify
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Which task did you complete?",
+        "args": {"task_title": ""},
+    }
+    r1 = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "Mark that task done"}]},
+    )
+    assert r1.status_code == 200 and r1.json()["status"] == "clarify"
+    assert all(t["status"] == "pending" for t in db["tasks"])
+
+    # Step 2: user explicitly selects one task -> preview (still pending in DB)
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Confirm to mark complete.",
+        "args": {"task_title": "Python functions practice"},
+    }
+    r2 = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "Python functions practice"}]},
+    )
+    assert r2.status_code == 200
+    body2 = r2.json()
+    assert body2["status"] == "preview"
+    assert body2["requires_confirmation"] is True
+    assert body2["pending_action"]["task_id"] == "bbbb2222-2222-4222-8222-222222222222"
+    assert all(t["status"] == "pending" for t in db["tasks"])
+
+
+def test_complete_task_ignores_already_completed_and_handles_devanagari(env):
+    client, db, state = env
+    db["tasks"][0]["status"] = "completed"
+
+    # Already completed task should not be proposed again
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "Done.",
+        "args": {"task_title": "Python loops practice"},
+    }
+    r1 = client.post(
+        "/coach/action",
+        json={"language": "Hinglish", "messages": [{"role": "user", "content": "Python loops practice done"}]},
+    )
+    assert r1.status_code == 200 and r1.json()["status"] == "not_found"
+
+    # Devanagari Hindi explicit reference still resolves cleanly to the single pending task
+    state["agent_reply"] = {
+        "action": "complete_task",
+        "reply": "पुष्टि करें।",
+        "args": {"task_title": "Python functions practice"},
+    }
+    r2 = client.post(
+        "/coach/action",
+        json={"language": "Hindi", "messages": [{"role": "user", "content": "पायथन फंक्शंस प्रैक्टिस पूरा कर दो"}]},
+    )
+    assert r2.status_code == 200 and r2.json()["status"] == "preview"
+    assert r2.json()["pending_action"]["task_id"] == "bbbb2222-2222-4222-8222-222222222222"
+
+
+def test_recovery_goal_isolation_includes_only_requested_goal(env):
+    """Bug A: 'Only analyze pending tasks in my Test goal' must exclude other goals' tasks."""
+    client, db, state = env
+    today = state["today"]
+    test_goal_id = "33333333-3333-4333-8333-333333333333"
+    db["goals"].append({
+        "id": test_goal_id, "owner": USER_A, "title": "Test", "description": "",
+        "start_date": (today - timedelta(days=5)).isoformat(),
+        "due_date": (today + timedelta(days=14)).isoformat(),
+        "daily_minutes": 60, "priority": "medium", "status": "active",
+    })
+    test_task_ids = []
+    for idx, title in enumerate(("Test task 1", "Test task 2", "Test task 3"), start=1):
+        tid = f"cccc000{idx}-0000-4000-8000-00000000000{idx}"
+        test_task_ids.append(tid)
+        db["tasks"].append({
+            "id": tid, "owner": USER_A, "goal_id": test_goal_id,
+            "title": title, "scheduled_date": (today - timedelta(days=idx)).isoformat(),
+            "estimated_minutes": 20, "priority": "medium", "status": "pending", "depends_on_task_id": None,
+        })
+
+    # Other goal (GOAL_1) already has 2 overdue tasks that must NOT be included.
+    state["agent_reply"] = {
+        "action": "propose_reschedule",
+        "reply": "Recovered tasks.",
+        "args": {"goal_title": "Test", "tomorrow_minutes": 60, "reason": "Recover Test goal"},
+    }
+    r = client.post(
+        "/coach/action",
+        json={"language": "English", "messages": [{"role": "user", "content": "Only analyze pending tasks in my Test goal and propose a recovery plan."}]},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "preview"
+    assert body["goal_id"] == test_goal_id
+    assert body["overdue_count"] == 3
+    proposal = body["proposal"]
+    returned_ids = {c["task_id"] for c in proposal["changes"]} | {u["task_id"] for u in proposal["unscheduled"]}
+    assert returned_ids == set(test_task_ids)
+    assert all(c["goal_id"] == test_goal_id for c in proposal["changes"])
+
+    # Reject leaves DB completely unchanged
+    other_dates_before = {t["id"]: t["scheduled_date"] for t in db["tasks"] if t["goal_id"] != test_goal_id}
+    all_dates_before = {t["id"]: t["scheduled_date"] for t in db["tasks"]}
+    assert client.post(f"/schedule/{proposal['id']}/reject").status_code == 200
+    assert {t["id"]: t["scheduled_date"] for t in db["tasks"]} == all_dates_before
+
+    # Regenerate via /schedule/propose with explicit goal_id and approve -> only Test goal tasks change
+    p2 = client.post("/schedule/propose", json={"goal_id": test_goal_id, "tomorrow_minutes": 60}).json()
+    assert {c["task_id"] for c in p2["changes"]} == set(test_task_ids)
+    assert client.post(f"/schedule/{p2['id']}/approve").status_code == 200
+    other_dates_after = {t["id"]: t["scheduled_date"] for t in db["tasks"] if t["goal_id"] != test_goal_id}
+    assert other_dates_after == other_dates_before
+    for t in db["tasks"]:
+        if t["goal_id"] == test_goal_id:
+            assert t["scheduled_date"] >= today.isoformat()
+
+
+def test_recovery_unknown_or_ambiguous_goal_asks_clarification(env):
+    client, db, state = env
+    today = state["today"]
+
+    # Unknown goal -> not_found, no proposal created
+    state["agent_reply"] = {
+        "action": "propose_reschedule",
+        "reply": "Checking.",
+        "args": {"goal_title": "Nonexistent Goal"},
+    }
+    r1 = client.post("/coach/action", json={"language": "English", "messages": [{"role": "user", "content": "Recover Nonexistent Goal"}]})
+    assert r1.status_code == 200 and r1.json()["status"] == "not_found"
+    assert not db["schedule_proposals"]
+
+    # Add two goals containing "Practice" -> ambiguous -> clarify
+    for gid, title in (
+        ("44444444-4444-4444-8444-444444444444", "Java Practice"),
+        ("55555555-5555-4555-8555-555555555555", "Node Practice"),
+    ):
+        db["goals"].append({
+            "id": gid, "owner": USER_A, "title": title, "description": "",
+            "start_date": today.isoformat(), "due_date": (today + timedelta(days=7)).isoformat(),
+            "daily_minutes": 60, "priority": "medium", "status": "active",
+        })
+    state["agent_reply"] = {
+        "action": "propose_reschedule",
+        "reply": "Checking.",
+        "args": {"goal_title": "Practice"},
+    }
+    r2 = client.post("/coach/action", json={"language": "English", "messages": [{"role": "user", "content": "Recover Practice goal"}]})
+    assert r2.status_code == 200 and r2.json()["status"] == "clarify"
+    assert len(r2.json()["candidates"]) == 2
+    assert not db["schedule_proposals"]
+
+
+def test_overdue_detection_excludes_today_and_future_and_matches_progress(env):
+    """Bug B: today/future incomplete tasks are NOT overdue; LLM must not fabricate 3 missed days."""
+    client, db, state = env
+    today = state["today"]
+    db["tasks"] = [
+        {
+            "id": "dddd1111-1111-4111-8111-111111111111", "owner": USER_A, "goal_id": GOAL_1,
+            "title": "Today incomplete", "scheduled_date": today.isoformat(),
+            "estimated_minutes": 30, "priority": "high", "status": "pending", "depends_on_task_id": None,
+        },
+        {
+            "id": "dddd2222-2222-4222-8222-222222222222", "owner": USER_A, "goal_id": GOAL_1,
+            "title": "Future incomplete", "scheduled_date": (today + timedelta(days=2)).isoformat(),
+            "estimated_minutes": 30, "priority": "medium", "status": "pending", "depends_on_task_id": None,
+        },
+        {
+            "id": "dddd3333-3333-4333-8333-333333333333", "owner": USER_A, "goal_id": GOAL_1,
+            "title": "Past completed", "scheduled_date": (today - timedelta(days=2)).isoformat(),
+            "estimated_minutes": 30, "priority": "low", "status": "completed", "depends_on_task_id": None,
+        },
+    ]
+
+    # Progress summary shows 0 overdue
+    state["agent_reply"] = {"action": "view_progress", "reply": "Progress.", "args": {}}
+    prog = client.post("/coach/action", json={"language": "English", "messages": [{"role": "user", "content": "Progress?"}]}).json()
+    assert prog["progress"]["overdue_tasks"] == 0
+
+    # Even if user says "I missed three days" and LLM repeats it, backend reports 0 overdue & creates no bogus proposal
+    state["agent_reply"] = {
+        "action": "propose_reschedule",
+        "reply": "You missed three days!",
+        "args": {"missed_days": 3, "tomorrow_minutes": 60},
+    }
+    rec = client.post(
+        "/coach/action",
+        json={"language": "English", "messages": [{"role": "user", "content": "I missed three days"}]},
+    ).json()
+    assert rec["status"] == "ok"
+    assert rec["overdue_count"] == 0
+    assert rec["requires_confirmation"] is False
+    assert "no overdue tasks" in rec["reply"].lower()
+    assert "proposal" not in rec
+    assert not db["schedule_proposals"]
+    assert not db["check_ins"]
