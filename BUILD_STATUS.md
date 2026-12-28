@@ -1,19 +1,19 @@
 # Build status
 
-- Milestone: Day 3, v0.3 pushed to `day-3` and `main` at `0736533` (built from `day-2-working`). Local tests, build, and API smoke checks pass. Tag `day-3-working` and hosted/live voice-to-DB steps are pending user execution.
+- Milestone: Day 4, v0.4 (built on top of `main` at `8d6da83`). Local tests, build, and API smoke checks pass. Tag `day-4-working`, hosted migration, and live browser smoke are pending user execution.
 - Run API from the root with `python -m uvicorn backend.main:app --port 8000`.
 - Run web in `frontend` with `npm ci` and `npm run dev -- --port 5173 --strictPort`.
-- Web routes: `/`, `/goals`, `/goals/new`, `/goals/:id`, `/planner` (now includes Recovery check-in), `/coach` (now uses `/coach/action` with previews/confirm/clarify/recovery), `/settings`.
-- API: `GET /health`, `/profile`, `/goals`, `/tasks`, `POST /goals/generate`, `/goals/approve`, `/voice/transcribe`, `/voice/speak`, `/coach/chat`, plus Day 3: `POST /coach/action`, `GET/POST /check-ins`, `GET /schedule`, `GET /schedule/history`, `POST /schedule/propose`, `POST /schedule/{id}/approve`, `POST /schedule/{id}/reject`.
-- Day 3 added: `supabase/migrations/202612270001_day_3_agent.sql`, `backend/scheduler.py`, `backend/agent.py`, `backend/tests/test_day3.py`, `frontend/src/recovery.jsx`.
-- Day 3 changed: `backend/models.py` (optional `depends_on_task_id`), `backend/sarvam.py` (`Voice.plan_action`), `backend/main.py` (v0.3.0 + `agent_router`), `frontend/src/coach.jsx`, `frontend/src/main.jsx`, `frontend/src/style.css`.
-- Migrations: `202612250001_day_1.sql`, `202612260001_day_2_gujarati.sql`, additive `202612270001_day_3_agent.sql` (adds `tasks.depends_on_task_id`, RLS-protected `check_ins`, `schedule_proposals`, `schedule_history`, and atomic `apply_schedule_proposal` RPC). All three applied to hosted Supabase (user-confirmed).
+- Web routes: `/`, `/goals`, `/goals/new`, `/goals/:id`, `/planner` (Daily/Weekly + status filter + Recovery panel), `/coach`, `/insights` (Day 4 deterministic analytics), `/focus` (Day 4 P1 focus timer), `/settings`.
+- API: `GET /health`, `/profile`, `/goals`, `/tasks`, `POST /goals/generate`, `/goals/approve`, `/voice/transcribe`, `/voice/speak`, `/coach/chat`, `/coach/action`, `GET/POST /check-ins`, `GET /schedule`, `/schedule/history`, `POST /schedule/propose`, `/schedule/{id}/approve`, `/schedule/{id}/reject`, plus Day 4: `GET /insights`, `GET /focus/sessions`, `GET /focus/active`, `POST /focus/sessions`, `POST /focus/sessions/{id}/pause`, `/resume`, `/end`.
+- Day 4 added: `supabase/migrations/202612280001_day_4_insights_focus.sql`, `backend/insights.py`, `backend/focus.py`, `backend/tests/test_day4.py`, `frontend/src/insights.jsx`, `frontend/src/focus.jsx`.
+- Day 4 changed: `backend/main.py` (v0.4.0 + `insights_router`, `focus_router`), `frontend/src/main.jsx` (Planner status filter + `/insights` & `/focus` nav/routes), `frontend/src/style.css`.
+- Migrations: `202612250001_day_1.sql`, `202612260001_day_2_gujarati.sql`, `202612270001_day_3_agent.sql` (applied to hosted Supabase), plus additive `202612280001_day_4_insights_focus.sql` (`focus_sessions` with RLS — NOT yet applied to hosted Supabase).
 - Server env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `FRONTEND_ORIGIN`. Optional: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
 - Web env: `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
-- PASS `python -m pytest backend -q`: 51 tests (12 Day 1 + 27 Day 2 + 12 Day 3, mocked providers & in-memory DB). Day 3 covers: 90/120 booked + 45m missed no-overload fixture, zero availability, rest days, impossible deadline, completed preservation, dependencies & cycle detection, 3-day priority/deadline ranking, check-in ownership, propose/reject/approve/idempotency, stale & expired proposals, cross-user 404, `coach/action` preview/clarify/progress/reschedule without direct LLM mutation.
-- PASS `npm run build` (in `frontend`): built cleanly in 7.31s. No new dependencies.
-- PASS local FastAPI smoke check: `GET /health` 200; `/check-ins`, `/schedule`, `/schedule/history`, `POST /schedule/propose`, `POST /coach/action` all return 401 without sign-in.
-- Live Sarvam credits used in this session: 0 (all Day 3 checks used deterministic logic and mocks).
-- Pending user steps: (1) run live Hindi voice-to-DB acceptance checks (create/confirm/complete task, reject, ambiguous name, "I missed three days; I have one hour tomorrow" reject/regenerate/approve) and verify persistence on reload; (2) tag `day-3-working` and deploy; (3) record/post the recovery flow demo.
+- PASS `python -m pytest backend -q`: 65 tests (12 Day 1 + 28 Day 2 + 20 Day 3 + 5 Day 4, mocked/in-memory). Day 4 covers: empty/sparse sufficiency gate (<5 due tasks or <3 days), exact counts/denominators/streak/overdue breakdowns/recurring missed/reasons/suggestions, zero-LLM insights, focus start/pause/resume/restore/idempotent end/no auto-complete/409 duplicate/404 cross-user.
+- PASS `node --test frontend/src/weeklyChart.test.js`: 1/1 passed.
+- PASS `npm run build --prefix frontend`: 1758 modules, built in 13.39s. No new dependencies.
+- Live Sarvam credits used in this session: 0 (all Day 4 features are deterministic / zero LLM calls).
+- Pending user steps: (1) apply `202612280001_day_4_insights_focus.sql` to hosted Supabase; (2) verify `/insights` and `/focus` (start/pause/reload/resume/end) in the browser on desktop & mobile in Light/Dark themes; (3) commit/push Day 4 (keep `.env.example` and local PDF out of Git), tag `day-4-working`, and deploy.
 - Known: `.env.example` contains uncommitted local secrets — keep it out of Git. Day 2 voice usage caps remain in memory.
-- Next task: Day 4 awaits user approval. Do not start Day 4.
+- Next task: Day 5 awaits user approval. Do not start Day 5.

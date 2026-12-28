@@ -2,13 +2,15 @@ import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
-  AlertCircle, ArrowLeft, ArrowRight, CalendarDays, Check, CircleCheck, ClipboardList,
-  Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Trash2,
+  AlertCircle, ArrowLeft, ArrowRight, BarChart3, CalendarDays, Check, CircleCheck, ClipboardList,
+  Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Timer, Trash2,
 } from 'lucide-react'
 import { completionFillPercentage } from './chart'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
 import { Coach } from './coach'
+import { FocusMode } from './focus'
+import { Insights } from './insights'
 import { RecoveryPanel } from './recovery'
 import { ThemeProvider, ThemeToggle } from './theme'
 import './style.css'
@@ -18,6 +20,8 @@ const navigation = [
   { to: '/goals', label: 'Goals', icon: Target },
   { to: '/planner', label: 'Planner', icon: CalendarDays },
   { to: '/coach', label: 'Coach', icon: MessageCircle },
+  { to: '/insights', label: 'Insights', icon: BarChart3 },
+  { to: '/focus', label: 'Focus', icon: Timer },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
@@ -326,12 +330,27 @@ function GoalDetail({ goals, tasks, profile, reload, today }) {
 
 function Planner({ tasks, goals, profile, today, reload }) {
   const [view, setView] = useState('list')
-  const dates = [...new Set(tasks.map(task => task.scheduled_date))].sort()
+  const [filter, setFilter] = useState('all')
+  const filteredTasks = useMemo(() => {
+    if (filter === 'pending') return tasks.filter(t => t.status === 'pending')
+    if (filter === 'completed') return tasks.filter(t => t.status === 'completed')
+    if (filter === 'overdue') return tasks.filter(t => t.status === 'pending' && t.scheduled_date < today)
+    return tasks
+  }, [tasks, filter, today])
+  const dates = [...new Set(filteredTasks.map(task => task.scheduled_date))].sort()
   const weekDates = useMemo(() => currentWeek(today), [today])
 
   return <div className="page-stack">
     <Header title="Planner" description="View scheduled capacity, overdue items, and safe backlog recovery.">
       <div className="actions">
+        <div className="view-tabs" role="tablist" aria-label="Task filter">
+          {[['all', 'All'], ['pending', 'Pending'], ['overdue', 'Overdue'], ['completed', 'Done']].map(([val, label]) => (
+            <button key={val} type="button" role="tab" aria-selected={filter === val}
+              className={filter === val ? 'active' : ''} onClick={() => setFilter(val)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="view-tabs" role="tablist" aria-label="Planner view">
           <button type="button" role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>Daily</button>
           <button type="button" role="tab" aria-selected={view === 'week'} className={view === 'week' ? 'active' : ''} onClick={() => setView('week')}>Weekly</button>
@@ -345,8 +364,8 @@ function Planner({ tasks, goals, profile, today, reload }) {
     {view === 'week' ? (
       <div className="planner-week-grid">
         {weekDates.map(date => {
-          const dayTasks = tasks.filter(t => t.scheduled_date === date)
-          const booked = dayTasks.reduce((sum, t) => sum + t.estimated_minutes, 0)
+          const dayTasks = filteredTasks.filter(t => t.scheduled_date === date)
+          const booked = tasks.filter(t => t.scheduled_date === date).reduce((sum, t) => sum + t.estimated_minutes, 0)
           const over = booked > profile.daily_minutes
           return <section className="panel stack week-day-card" key={date}>
             <div className="day-header">
@@ -362,13 +381,13 @@ function Planner({ tasks, goals, profile, today, reload }) {
                   </li>
                 ))}
               </ul>
-            ) : <p className="muted">Free day</p>}
+            ) : <p className="muted">{filter === 'all' ? 'Free day' : 'No matching tasks'}</p>}
           </section>
         })}
       </div>
     ) : dates.length ? dates.map(date => {
-      const dayTasks = tasks.filter(task => task.scheduled_date === date)
-      const booked = dayTasks.reduce((sum, t) => sum + t.estimated_minutes, 0)
+      const dayTasks = filteredTasks.filter(task => task.scheduled_date === date)
+      const booked = tasks.filter(task => task.scheduled_date === date).reduce((sum, t) => sum + t.estimated_minutes, 0)
       const over = booked > profile.daily_minutes
       return <section className="stack" key={date}>
         <div className="day-header">
@@ -380,7 +399,7 @@ function Planner({ tasks, goals, profile, today, reload }) {
         </div>
         <TaskList tasks={dayTasks} goals={goals} today={today} onChanged={reload} />
       </section>
-    }) : <Empty title="Your planner is empty" text="Add a task to a goal to see it here." />}
+    }) : <Empty title={filter === 'all' ? 'Your planner is empty' : 'No matching tasks'} text={filter === 'all' ? 'Add a task to a goal to see it here.' : 'Switch the filter back to All to see your scheduled tasks.'} />}
   </div>
 }
 
@@ -461,6 +480,8 @@ function Workspace({ session }) {
         <Route path="/goals/:id" element={<GoalDetail {...props} />} />
         <Route path="/planner" element={<Planner {...props} />} />
         <Route path="/coach" element={<Coach profile={data.profile} onChanged={reload} />} />
+        <Route path="/insights" element={<Insights />} />
+        <Route path="/focus" element={<FocusMode tasks={data.tasks} />} />
         <Route path="/settings" element={<div className="page-stack">
           <Header title="Settings" description="Manage your availability, language, and appearance." />
           <section className="panel stack form-panel">

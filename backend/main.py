@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agent import router as agent_router
+from .focus import router as focus_router
+from .insights import router as insights_router
 from .models import Approval, Goal, Profile, Task
 from .sarvam import Sarvam, availability
 from .store import Store, verified_store
@@ -27,7 +29,7 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="Sankalp AI", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Sankalp AI", version="0.4.0", lifespan=lifespan)
 origins = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173").split(",")
 app.add_middleware(
     CORSMiddleware, allow_origins=[origin.strip() for origin in origins],
@@ -153,5 +155,5 @@ async def delete_task(task_id: UUID, db: Database):
     return Response(status_code=204)
 
 
-for router in (profile_router, goals, tasks, voice_router, agent_router):
+for router in (profile_router, goals, tasks, voice_router, agent_router, insights_router, focus_router):
     app.include_router(router)

@@ -719,3 +719,23 @@ textarea { resize: vertical; line-height: 1.5; }
   .page-stack, .rec-dot, .spin { animation: none; }
   *, *::before, *::after { transition-duration: 0.01ms !important; }
 }
+
+/* Day 4: Insights & Focus Mode */
+.insight-daily-scroll { overflow-x: auto; padding-bottom: 4px; }
+.insight-daily-grid { min-width: 100%; }
+.insight-bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.insight-bars li { display: grid; gap: 5px; }
+.insight-bar-head { display: flex; justify-content: space-between; gap: 10px; font-size: 0.88rem; }
+.focus-card { max-width: 620px; align-items: start; }
+.focus-clock {
+  font-size: clamp(3.2rem, 9vw, 5.2rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--text);
+  padding: 12px 0;
+}
+@media (max-width: 768px) {
+  .mobile-nav { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .mobile-nav a { font-size: 0.62rem; padding: 6px 1px; }
+}
