@@ -125,7 +125,7 @@ Run these SQL files **in order** in your Supabase SQL Editor (or `supabase migra
 6. [`202612280003_remove_buddy_pause.sql`](supabase/migrations/202612280003_remove_buddy_pause.sql) — removes legacy global pause column
 7. [`202612280004_buddy_revoke_rls.sql`](supabase/migrations/202612280004_buddy_revoke_rls.sql) — enforces active accepted link in RLS for nudges & voice messages
 
-Enable **Email/Password auth** in Supabase and add `http://localhost:5173` to your allowed Redirect URLs.
+Enable **Email/Password auth** in Supabase and add `http://localhost:5173` to your allowed Redirect URLs. For instant signup without email confirmation, disable **Confirm email** in **Supabase Dashboard → Authentication → Providers → Email** (local CLI config sets `auth.email.enable_confirmations = false` in `supabase/config.toml`).
 
 ### 2. Environment Variables
 Create a local `.env` in the repo root (and `frontend/.env` or root env) with:

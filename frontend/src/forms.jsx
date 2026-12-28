@@ -30,7 +30,13 @@ export function AuthScreen() {
         ...credentials, options: { emailRedirectTo: window.location.origin },
       }) : await auth.signInWithPassword(credentials)
       if (result.error) throw result.error
-      if (register && !result.data.session) setNotice('Check your email to confirm your account, then sign in.')
+      if (register) {
+        if (result.data.session) {
+          setNotice('Account created successfully. You can continue to your workspace.')
+        } else {
+          setNotice('Account created successfully. If email confirmation is still enabled in Supabase Auth, verify your email or disable Confirm email in Supabase Dashboard (Authentication → Providers → Email) to sign in immediately.')
+        }
+      }
     } catch (failure) {
       setError(failure.message)
     } finally {
