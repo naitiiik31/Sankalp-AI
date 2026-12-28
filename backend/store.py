@@ -27,6 +27,8 @@ class Store:
             raise HTTPException(503, "The database is unavailable. Try again shortly.") from None
         if response.status_code in (401, 403):
             raise HTTPException(403, "This record is unavailable to your account.")
+        if response.status_code == 404:
+            raise HTTPException(404, "Record not found.")
         if response.status_code == 409:
             try:
                 if response.json().get("code") == "PT409":

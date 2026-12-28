@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertCircle, ArrowLeft, ArrowRight, BarChart3, CalendarDays, Check, CircleCheck, ClipboardList,
-  Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Timer, Trash2,
+  Flag, Flame, LayoutGrid, LogOut, MessageCircle, Mic, Pencil, Plus, Settings, Sparkles, Target, Timer, Trash2, Users,
 } from 'lucide-react'
 import { completionFillPercentage } from './chart'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
+import { BuddyInviteAccept, BuddyPage } from './buddy'
 import { Coach } from './coach'
 import { FocusMode } from './focus'
 import { Insights } from './insights'
@@ -22,6 +23,7 @@ const navigation = [
   { to: '/coach', label: 'Coach', icon: MessageCircle },
   { to: '/insights', label: 'Insights', icon: BarChart3 },
   { to: '/focus', label: 'Focus', icon: Timer },
+  { to: '/buddy', label: 'Buddy', icon: Users },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
@@ -239,6 +241,17 @@ function Dashboard({ profile, goals, tasks, reload, today }) {
         <Empty icon={Target} title="Start with a goal" text="Create a goal to give your tasks a place to go.">
           <ButtonLink to="/goals/new" secondary><Plus size={16} /> Create a goal</ButtonLink>
         </Empty>}
+    </section>
+
+    <section className="panel section-title">
+      <div className="actions">
+        <span className="tile-icon"><Users size={19} /></span>
+        <div>
+          <h3>Accountability Buddy</h3>
+          <p className="muted">Share only what you approve with one trusted friend and receive voice nudges.</p>
+        </div>
+      </div>
+      <ButtonLink to="/buddy" secondary>Manage buddy <ArrowRight size={15} /></ButtonLink>
     </section>
   </div>
 }
@@ -482,6 +495,8 @@ function Workspace({ session }) {
         <Route path="/coach" element={<Coach profile={data.profile} onChanged={reload} />} />
         <Route path="/insights" element={<Insights />} />
         <Route path="/focus" element={<FocusMode tasks={data.tasks} />} />
+        <Route path="/buddy" element={<BuddyPage />} />
+        <Route path="/buddy/invite/:token" element={<BuddyInviteAccept />} />
         <Route path="/settings" element={<div className="page-stack">
           <Header title="Settings" description="Manage your availability, language, and appearance." />
           <section className="panel stack form-panel">

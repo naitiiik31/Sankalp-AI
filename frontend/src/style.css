@@ -736,6 +736,82 @@ textarea { resize: vertical; line-height: 1.5; }
   padding: 12px 0;
 }
 @media (max-width: 768px) {
-  .mobile-nav { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .mobile-nav a { font-size: 0.62rem; padding: 6px 1px; }
+  .mobile-nav {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: space-between;
+  }
+  .mobile-nav::-webkit-scrollbar { display: none; }
+  .mobile-nav a { flex: 1 0 54px; font-size: 0.62rem; padding: 6px 2px; }
+}
+
+/* Accountability Buddy: single-page dashboard */
+.buddy-dashboard-card { gap: 18px; }
+.buddy-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.buddy-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.buddy-avatar { width: 42px; height: 42px; font-size: 1rem; }
+.buddy-metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.buddy-metric-card {
+  display: grid; gap: 8px; padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.buddy-metric-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.84rem; font-weight: 500; }
+.buddy-metric-value { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.buddy-metric-value strong { font-size: 1.75rem; line-height: 1; letter-spacing: -0.03em; color: var(--text); }
+.buddy-accent-icon { color: var(--accent-text); }
+.buddy-streak-icon { color: var(--warning); }
+
+.buddy-task-list, .buddy-message-list, .buddy-toggle-list {
+  list-style: none; padding: 0; margin: 0; display: grid; gap: 8px;
+}
+.buddy-task-row, .buddy-message-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 13px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  min-width: 0;
+}
+.buddy-task-title { flex: 1; min-width: 0; font-size: 0.9rem; font-weight: 500; overflow-wrap: anywhere; }
+.buddy-task-badges { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.buddy-task-duration { font-size: 0.82rem; color: var(--muted); white-space: nowrap; }
+
+.buddy-recorder {
+  display: grid; gap: 10px; padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated); border: 1px solid var(--line-strong);
+}
+.buddy-recorder-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.buddy-message-meta { display: grid; gap: 2px; min-width: 0; }
+.buddy-owner-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.buddy-permissions { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.buddy-toggle-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 11px 13px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.buddy-toggle-row div { display: grid; gap: 2px; min-width: 0; }
+.buddy-toggle-row strong { font-size: 0.88rem; }
+.buddy-toggle-row small { font-size: 0.78rem; line-height: 1.35; }
+
+.buddy-switch {
+  position: relative; width: 42px; height: 24px; flex: none;
+  border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--surface-hover); padding: 2px;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.buddy-switch span {
+  display: block; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+.buddy-switch.on { background: var(--accent); border-color: var(--accent); }
+.buddy-switch.on span { transform: translateX(18px); background: #fff; }
+
+@media (max-width: 900px) {
+  .buddy-owner-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .buddy-task-row, .buddy-message-row { flex-wrap: wrap; }
 }
