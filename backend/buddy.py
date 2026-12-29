@@ -9,7 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from .agent import user_today
 from .store import Store, verified_store
@@ -93,6 +93,11 @@ class VoiceMessageRequest(BaseModel):
     duration_seconds: int = Field(default=0, ge=0, le=30)
 
 
+class TextMessageRequest(BaseModel):
+    recipient_id: UUID
+    message_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
 async def _has_active_link(db: Store, owner_id: str, buddy_user_id: str) -> bool:
     links = await db.send("GET", "accountability_buddies", params={
         "owner_id": f"eq.{owner_id}",
@@ -100,6 +105,16 @@ async def _has_active_link(db: Store, owner_id: str, buddy_user_id: str) -> bool
         "invitation_status": "eq.accepted",
     })
     return bool(links)
+
+
+async def _has_bidirectional_active_link(db: Store, user_a: str, user_b: str) -> bool:
+    """True if an accepted buddy link exists in either direction (owner->buddy or buddy->owner)."""
+    if user_a == user_b:
+        return False
+    return (
+        await _has_active_link(db, user_a, user_b)
+        or await _has_active_link(db, user_b, user_a)
+    )
 
 
 @router.get("")
@@ -408,3 +423,44 @@ async def get_voice_message_audio(message_id: UUID, db: Database):
         "audio_data": row["audio_data"],
         "duration_seconds": row["duration_seconds"],
     }
+
+
+@router.post("/chat", status_code=201)
+async def send_text_message(body: TextMessageRequest, db: Database):
+    """Send a two-way text message to an actively connected accountability buddy."""
+    recipient_id = str(body.recipient_id)
+    sender_id = str(db.owner)
+    if recipient_id == sender_id:
+        raise HTTPException(422, "You cannot send a message to yourself.")
+    if not await _has_bidirectional_active_link(db, sender_id, recipient_id):
+        raise HTTPException(403, "You are not actively connected to this accountability buddy.")
+
+    created = (await db.send("POST", "buddy_text_messages", data={
+        "sender_id": sender_id,
+        "recipient_id": recipient_id,
+        "message_text": body.message_text,
+    }))[0]
+    return {
+        "id": created["id"],
+        "sender_id": created["sender_id"],
+        "recipient_id": created["recipient_id"],
+        "message_text": created["message_text"],
+        "created_at": created["created_at"],
+    }
+
+
+@router.get("/chat/{peer_id}")
+async def list_text_messages(peer_id: UUID, db: Database):
+    """Retrieve text conversation history with an actively connected accountability buddy."""
+    me = str(db.owner)
+    peer = str(peer_id)
+    if not await _has_bidirectional_active_link(db, me, peer):
+        raise HTTPException(403, "You are not actively connected to this accountability buddy.")
+
+    rows = await db.send("GET", "buddy_text_messages", params={
+        "or": f"(and(sender_id.eq.{me},recipient_id.eq.{peer}),and(sender_id.eq.{peer},recipient_id.eq.{me}))",
+        "select": "id,sender_id,recipient_id,message_text,created_at",
+        "order": "created_at.asc",
+        "limit": 100,
+    })
+    return rows

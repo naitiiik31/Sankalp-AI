@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  Check, CheckCircle2, Copy, Flame, Loader2, Mic, Pause, Play, RefreshCw,
+  Check, CheckCircle2, Copy, Flame, Loader2, MessageSquare, Mic, Pause, Play, RefreshCw,
   RotateCcw, Send, Shield, Square, Trash2, UserPlus, Users, Volume2, X,
 } from 'lucide-react'
 import { api, displayDate } from './data'
@@ -246,7 +246,119 @@ function VoiceNudgeRecorder({ recipientId, nudgeId, onSent }) {
   )
 }
 
-function SharedBuddyCard({ dashboard, pendingNudge, onDismissNudge, onMessageSent }) {
+function formatChatTime(iso) {
+  if (!iso) return ''
+  try {
+    return new Intl.DateTimeFormat('en', {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(iso))
+  } catch {
+    return String(iso).slice(0, 16)
+  }
+}
+
+function BuddyTextChat({ peerId, peerLabel, currentUserId }) {
+  const [messages, setMessages] = useState([])
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const endRef = useRef(null)
+
+  const load = useCallback(async () => {
+    if (!peerId) return
+    setError('')
+    try {
+      const rows = await api(`/buddy/chat/${peerId}`)
+      setMessages(rows || [])
+    } catch (failure) {
+      setError(failure.message)
+      setMessages([])
+    } finally {
+      setLoading(false)
+    }
+  }, [peerId])
+
+  useEffect(() => {
+    setLoading(true)
+    void load()
+  }, [load])
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [messages])
+
+  async function submit(event) {
+    event?.preventDefault?.()
+    const clean = text.trim()
+    if (!clean || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await api('/buddy/chat', 'POST', { recipient_id: peerId, message_text: clean })
+      setText('')
+      await load()
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="buddy-chat">
+      <div className="section-title">
+        <h4><MessageSquare size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />Chat with {peerLabel}</h4>
+        <button type="button" className="text-button" disabled={loading || sending} onClick={load} aria-label="Refresh chat">
+          <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
+        </button>
+      </div>
+
+      <div className="buddy-chat-log" role="log" aria-live="polite" aria-label={`Text chat with ${peerLabel}`}>
+        {loading && !messages.length ? (
+          <p className="muted" role="status">Loading messages…</p>
+        ) : !messages.length ? (
+          <p className="muted">No text messages yet. Say hello or share a quick check-in.</p>
+        ) : (
+          messages.map(msg => {
+            const mine = String(msg.sender_id) === String(currentUserId)
+            return (
+              <div key={msg.id} className={`buddy-chat-bubble ${mine ? 'sent' : 'received'}`}>
+                <p>{msg.message_text}</p>
+                <small className="buddy-chat-time tabular">{formatChatTime(msg.created_at)}</small>
+              </div>
+            )
+          })
+        )}
+        <div ref={endRef} />
+      </div>
+
+      <ErrorNotice message={error} />
+
+      <form className="buddy-chat-form" onSubmit={submit}>
+        <textarea
+          rows="2"
+          maxLength={1000}
+          value={text}
+          disabled={sending}
+          placeholder="Write a message… (Enter to send, Shift+Enter for new line)"
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              void submit(e)
+            }
+          }}
+        />
+        <button type="submit" className="button primary" disabled={sending || !text.trim()} aria-label="Send message">
+          <Send size={15} /> {sending ? 'Sending…' : 'Send'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function SharedBuddyCard({ dashboard, currentUserId, pendingNudge, onDismissNudge, onMessageSent }) {
   const hasCompletion = !!dashboard.completion_summary
   const hasStreak = dashboard.share_streak && dashboard.streak_days !== null
   const hasTasks = !!dashboard.share_today_tasks
@@ -350,6 +462,7 @@ function SharedBuddyCard({ dashboard, pendingNudge, onDismissNudge, onMessageSen
       )}
 
       <VoiceNudgeRecorder recipientId={dashboard.owner_id} nudgeId={pendingNudge?.id} onSent={onMessageSent} />
+      <BuddyTextChat peerId={dashboard.owner_id} peerLabel={dashboard.owner_name} currentUserId={currentUserId} />
     </section>
   )
 }
@@ -405,7 +518,7 @@ const PERMISSION_ITEMS = [
   ['share_streak', 'Current streak', 'Shows your consecutive active day streak count.'],
 ]
 
-export function BuddyPage() {
+export function BuddyPage({ currentUserId }) {
   const [overview, setOverview] = useState(null)
   const [dashboards, setDashboards] = useState([])
   const [nudges, setNudges] = useState([])
@@ -553,6 +666,7 @@ export function BuddyPage() {
             <SharedBuddyCard
               key={dash.owner_id}
               dashboard={dash}
+              currentUserId={currentUserId}
               pendingNudge={nudges.find(n => n.owner_id === dash.owner_id && n.status === 'pending')}
               onDismissNudge={dismissNudge}
               onMessageSent={load}
@@ -665,22 +779,29 @@ export function BuddyPage() {
           </section>
 
           {buddy?.invitation_status === 'accepted' && (
-            <section className="panel stack">
-              <div>
-                <h3><Volume2 size={17} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 6 }} />Received voice notes</h3>
-                <p className="muted">Encouragement messages sent by your accountability buddy.</p>
-              </div>
-              {overview.received_messages?.length ? (
-                <ul className="buddy-message-list">
-                  {overview.received_messages.map(msg => <VoiceMessagePlayer key={msg.id} message={msg} />)}
-                </ul>
-              ) : (
-                <div className="empty" style={{ padding: '18px 8px' }}>
-                  <span className="tile-icon"><Mic size={19} /></span>
-                  <p>No voice notes received yet.</p>
+            <div className="stack">
+              <section className="panel stack">
+                <div>
+                  <h3><Volume2 size={17} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 6 }} />Received voice notes</h3>
+                  <p className="muted">Encouragement messages sent by your accountability buddy.</p>
                 </div>
+                {overview.received_messages?.length ? (
+                  <ul className="buddy-message-list">
+                    {overview.received_messages.map(msg => <VoiceMessagePlayer key={msg.id} message={msg} />)}
+                  </ul>
+                ) : (
+                  <div className="empty" style={{ padding: '18px 8px' }}>
+                    <span className="tile-icon"><Mic size={19} /></span>
+                    <p>No voice notes received yet.</p>
+                  </div>
+                )}
+              </section>
+              {buddy.buddy_user_id && (
+                <section className="panel">
+                  <BuddyTextChat peerId={buddy.buddy_user_id} peerLabel="your buddy" currentUserId={currentUserId} />
+                </section>
               )}
-            </section>
+            </div>
           )}
         </div>
       )}

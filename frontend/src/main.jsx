@@ -495,7 +495,7 @@ function Workspace({ session }) {
         <Route path="/coach" element={<Coach profile={data.profile} onChanged={reload} />} />
         <Route path="/insights" element={<Insights />} />
         <Route path="/focus" element={<FocusMode tasks={data.tasks} />} />
-        <Route path="/buddy" element={<BuddyPage />} />
+        <Route path="/buddy" element={<BuddyPage currentUserId={session.user.id} />} />
         <Route path="/buddy/invite/:token" element={<BuddyInviteAccept />} />
         <Route path="/settings" element={<div className="page-stack">
           <Header title="Settings" description="Manage your availability, language, and appearance." />

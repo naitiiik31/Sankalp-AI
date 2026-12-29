@@ -47,6 +47,7 @@ def env(monkeypatch):
         "buddy_share_settings": [],
         "buddy_nudges": [],
         "buddy_voice_messages": [],
+        "buddy_text_messages": [],
     }
 
     def match(row, params):
@@ -54,8 +55,37 @@ def env(monkeypatch):
             if k in ("order", "limit", "offset", "select"):
                 continue
             if k == "or":
-                # Minimal parser for "(a.eq.x,b.eq.y)"
                 inner = v.strip("()")
+                # Handle nested and(a.eq.x,b.eq.y),and(c.eq.z,d.eq.w)
+                if "and(" in inner:
+                    groups = []
+                    depth = 0
+                    buf = ""
+                    for ch in inner:
+                        if ch == "(":
+                            depth += 1
+                        elif ch == ")":
+                            depth -= 1
+                        if ch == "," and depth == 0:
+                            groups.append(buf)
+                            buf = ""
+                        else:
+                            buf += ch
+                    if buf:
+                        groups.append(buf)
+                    ok = False
+                    for grp in groups:
+                        g_inner = grp.removeprefix("and(").removesuffix(")")
+                        conds = g_inner.split(",")
+                        if all(
+                            str(row.get(col)) == val
+                            for col, op, val in (c.split(".", 2) for c in conds)
+                            if op == "eq"
+                        ):
+                            ok = True
+                    if not ok:
+                        return False
+                    continue
                 parts = inner.split(",")
                 ok = False
                 for part in parts:
@@ -370,3 +400,56 @@ def test_revocation_immediately_blocks_messages_audio_nudges_and_allows_reinvite
     inv2 = client.post("/buddy/invite", headers=owner_h)
     assert inv2.status_code == 201 and inv2.json()["invite_token"] != inv1["invite_token"]
     assert len(db["goals"]) == 1 and len(db["tasks"]) == 4
+
+
+def test_buddy_text_chat_security_validation_and_revocation(env):
+    client, db = env
+    owner_h = {"Authorization": "Bearer owner"}
+    buddy_h = {"Authorization": "Bearer buddy"}
+    stranger_h = {"Authorization": "Bearer stranger"}
+    no_auth = {"Authorization": ""}
+
+    # Unauthenticated access rejected
+    assert client.get(f"/buddy/chat/{BUDDY}", headers=no_auth).status_code == 401
+    assert client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": "Hi"}, headers=no_auth).status_code == 401
+
+    # Unaccepted buddy cannot send or read text chat
+    assert client.post("/buddy/chat", json={"recipient_id": OWNER, "message_text": "Hi"}, headers=buddy_h).status_code == 403
+    assert client.get(f"/buddy/chat/{OWNER}", headers=buddy_h).status_code == 403
+
+    # Create & accept invitation
+    inv = client.post("/buddy/invite", headers=owner_h).json()
+    client.post("/buddy/accept", json={"token": inv["invite_token"]}, headers=buddy_h)
+
+    # Validation: empty, whitespace-only, >1000 chars, self-message
+    assert client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": ""}, headers=owner_h).status_code == 422
+    assert client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": "   "}, headers=owner_h).status_code == 422
+    assert client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": "a" * 1001}, headers=owner_h).status_code == 422
+    assert client.post("/buddy/chat", json={"recipient_id": OWNER, "message_text": "Self"}, headers=owner_h).status_code == 422
+
+    # Two-way sending & retrieval work
+    m1 = client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": "Aaj 2 tasks complete kiye!"}, headers=owner_h)
+    assert m1.status_code == 201 and m1.json()["sender_id"] == OWNER
+    m2 = client.post("/buddy/chat", json={"recipient_id": OWNER, "message_text": "Shabash! Kal milte hain."}, headers=buddy_h)
+    assert m2.status_code == 201 and m2.json()["sender_id"] == BUDDY
+
+    owner_view = client.get(f"/buddy/chat/{BUDDY}", headers=owner_h)
+    buddy_view = client.get(f"/buddy/chat/{OWNER}", headers=buddy_h)
+    assert owner_view.status_code == 200 and len(owner_view.json()) == 2
+    assert buddy_view.status_code == 200 and len(buddy_view.json()) == 2
+    assert [m["message_text"] for m in owner_view.json()] == [
+        "Aaj 2 tasks complete kiye!", "Shabash! Kal milte hain.",
+    ]
+
+    # Cross-user stranger denied on both read and write
+    assert client.get(f"/buddy/chat/{OWNER}", headers=stranger_h).status_code == 403
+    assert client.get(f"/buddy/chat/{BUDDY}", headers=stranger_h).status_code == 403
+    assert client.post("/buddy/chat", json={"recipient_id": OWNER, "message_text": "Intrude"}, headers=stranger_h).status_code == 403
+
+    # Revoking buddy immediately blocks both sending and reading for both sides
+    assert client.post("/buddy/revoke", headers=owner_h).status_code == 200
+    assert client.get(f"/buddy/chat/{OWNER}", headers=buddy_h).status_code == 403
+    assert client.post("/buddy/chat", json={"recipient_id": OWNER, "message_text": "After revoke"}, headers=buddy_h).status_code == 403
+    assert client.get(f"/buddy/chat/{BUDDY}", headers=owner_h).status_code == 403
+    assert client.post("/buddy/chat", json={"recipient_id": BUDDY, "message_text": "After revoke"}, headers=owner_h).status_code == 403
+    assert len(db["buddy_text_messages"]) == 2

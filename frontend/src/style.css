@@ -815,3 +815,42 @@ textarea { resize: vertical; line-height: 1.5; }
 @media (max-width: 520px) {
   .buddy-task-row, .buddy-message-row { flex-wrap: wrap; }
 }
+
+/* Day 5 v0.5: Accountability Buddy two-way text chat */
+.buddy-chat {
+  display: grid; gap: 10px;
+  padding-top: 12px; border-top: 1px solid var(--line);
+}
+.panel > .buddy-chat { padding-top: 0; border-top: 0; }
+.buddy-chat-log {
+  display: grid; gap: 8px; align-content: start;
+  max-height: 260px; overflow-y: auto;
+  padding: 12px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.buddy-chat-bubble {
+  max-width: min(82%, 440px);
+  padding: 9px 12px; border-radius: 12px;
+  display: grid; gap: 3px;
+  font-size: 0.88rem; line-height: 1.45;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.buddy-chat-bubble.sent {
+  justify-self: end;
+  background: var(--accent-soft); color: var(--text);
+  border: 1px solid var(--accent-border);
+  border-bottom-right-radius: 4px;
+}
+.buddy-chat-bubble.received {
+  justify-self: start;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-bottom-left-radius: 4px;
+}
+.buddy-chat-time { font-size: 0.7rem; color: var(--muted); justify-self: end; }
+.buddy-chat-form { display: flex; gap: 8px; align-items: flex-end; }
+.buddy-chat-form textarea { flex: 1; margin-top: 0; min-height: 44px; max-height: 120px; }
+@media (max-width: 520px) {
+  .buddy-chat-form { flex-direction: column; align-items: stretch; }
+  .buddy-chat-bubble { max-width: 92%; }
+}
