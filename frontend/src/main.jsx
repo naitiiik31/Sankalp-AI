@@ -9,7 +9,9 @@ import { completionFillPercentage } from './chart'
 import { api, auth, displayDate, localDate } from './data'
 import { AuthScreen, Brand, ErrorNotice, GoalForm, ProfileForm, TaskForm } from './forms'
 import { BuddyInviteAccept, BuddyPage } from './buddy'
+import { CelebrationToast, WeeklyAchievementCard, pickCompletionMessage } from './celebrations'
 import { Coach } from './coach'
+import { EnergyCheckInPanel } from './energy'
 import { FocusMode } from './focus'
 import { Insights } from './insights'
 import { RecoveryPanel } from './recovery'
@@ -66,12 +68,13 @@ function Empty({ icon: Icon = ClipboardList, title, text, children }) {
   </div>
 }
 
-function TaskList({ tasks, goals, today, onChanged, onEdit }) {
+function TaskList({ tasks, goals, today, onChanged, onEdit, onCompleted }) {
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState('')
 
   async function change(task, method) {
     if (method === 'DELETE' && !window.confirm(`Delete “${task.title}”?`)) return
+    const completing = method === 'PUT' && task.status !== 'completed'
     setBusy(task.id)
     setError('')
     try {
@@ -79,6 +82,7 @@ function TaskList({ tasks, goals, today, onChanged, onEdit }) {
         ...task, status: task.status === 'completed' ? 'pending' : 'completed',
       } : undefined)
       await onChanged()
+      if (completing && onCompleted) onCompleted(task)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -175,7 +179,7 @@ function WeeklyChart({ tasks, today }) {
   </section>
 }
 
-function Dashboard({ profile, goals, tasks, reload, today }) {
+function Dashboard({ profile, goals, tasks, reload, today, onTaskCompleted, achievementKey }) {
   const todaysTasks = tasks.filter(task => task.scheduled_date === today)
   const doneToday = todaysTasks.filter(task => task.status === 'completed').length
   const overdueCount = tasks.filter(task => task.status === 'pending' && task.scheduled_date < today).length
@@ -229,11 +233,13 @@ function Dashboard({ profile, goals, tasks, reload, today }) {
     <div className="dashboard-grid">
       <section className="stack">
         <div className="section-title"><h2>Today’s priorities</h2><Link to="/planner">Open planner <ArrowRight size={14} /></Link></div>
-        {todaysTasks.length ? <TaskList tasks={todaysTasks} goals={goals} today={today} onChanged={reload} /> :
+        {todaysTasks.length ? <TaskList tasks={todaysTasks} goals={goals} today={today} onChanged={reload} onCompleted={onTaskCompleted} /> :
           <Empty title="Nothing scheduled today" text="Add a task to a goal when you’re ready." />}
       </section>
       <WeeklyChart tasks={tasks} today={today} />
     </div>
+
+    <WeeklyAchievementCard refreshKey={achievementKey} />
 
     <section className="stack">
       <div className="section-title"><h2>Active goals</h2><Link to="/goals">All goals <ArrowRight size={14} /></Link></div>
@@ -341,7 +347,7 @@ function GoalDetail({ goals, tasks, profile, reload, today }) {
   </div>
 }
 
-function Planner({ tasks, goals, profile, today, reload }) {
+function Planner({ tasks, goals, profile, today, reload, onTaskCompleted }) {
   const [view, setView] = useState('list')
   const [filter, setFilter] = useState('all')
   const filteredTasks = useMemo(() => {
@@ -372,6 +378,7 @@ function Planner({ tasks, goals, profile, today, reload }) {
       </div>
     </Header>
 
+    <EnergyCheckInPanel tasks={tasks} today={today} onApplied={reload} />
     <RecoveryPanel tasks={tasks} profile={profile} today={today} onApplied={reload} />
 
     {view === 'week' ? (
@@ -410,7 +417,7 @@ function Planner({ tasks, goals, profile, today, reload }) {
             <progress value={Math.min(booked, profile.daily_minutes)} max={profile.daily_minutes || 1} aria-label="Daily capacity" />
           </div>
         </div>
-        <TaskList tasks={dayTasks} goals={goals} today={today} onChanged={reload} />
+        <TaskList tasks={dayTasks} goals={goals} today={today} onChanged={reload} onCompleted={onTaskCompleted} />
       </section>
     }) : <Empty title={filter === 'all' ? 'Your planner is empty' : 'No matching tasks'} text={filter === 'all' ? 'Add a task to a goal to see it here.' : 'Switch the filter back to All to see your scheduled tasks.'} />}
   </div>
@@ -421,6 +428,8 @@ function Workspace({ session }) {
   const location = useLocation()
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [celebration, setCelebration] = useState(null)
+  const [achievementKey, setAchievementKey] = useState(0)
   const reload = useCallback(async () => {
     setError('')
     try {
@@ -429,6 +438,20 @@ function Workspace({ session }) {
       setData({ profile, goals, tasks })
     } catch (failure) {
       setError(failure.message)
+    }
+  }, [])
+
+  const onTaskCompleted = useCallback(async task => {
+    const message = pickCompletionMessage()
+    setCelebration({ taskTitle: task.title, message, milestones: [] })
+    try {
+      const result = await api('/achievements/evaluate', 'POST')
+      setAchievementKey(k => k + 1)
+      if (result?.newly_earned?.length) {
+        setCelebration({ taskTitle: task.title, message, milestones: result.newly_earned })
+      }
+    } catch {
+      // Keep the simple task completion feedback even if achievements table isn't migrated yet.
     }
   }, [])
 
@@ -454,7 +477,7 @@ function Workspace({ session }) {
       <ProfileForm onSaved={profile => setData({ ...data, profile })} /></>}
   </div>
 
-  const props = { ...data, reload, today: localDate(data.profile.timezone) }
+  const props = { ...data, reload, today: localDate(data.profile.timezone), onTaskCompleted, achievementKey }
   return <div className="workspace">
     <aside className="sidebar">
       <Link to="/" aria-label="Sankalp AI home"><Brand /></Link>
@@ -515,6 +538,7 @@ function Workspace({ session }) {
         <NavLink to={to} end={to === '/'} key={to}><Icon size={18} strokeWidth={2} />{label}</NavLink>,
       )}
     </nav>
+    <CelebrationToast celebration={celebration} onDismiss={() => setCelebration(null)} />
   </div>
 }
 

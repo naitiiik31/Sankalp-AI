@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .agent import router as agent_router
 from .buddy import router as buddy_router
+from .celebrations import router as celebrations_router
 from .focus import router as focus_router
 from .insights import router as insights_router
 from .models import Approval, Goal, Profile, Task
@@ -156,5 +157,5 @@ async def delete_task(task_id: UUID, db: Database):
     return Response(status_code=204)
 
 
-for router in (profile_router, goals, tasks, voice_router, agent_router, insights_router, focus_router, buddy_router):
+for router in (profile_router, goals, tasks, voice_router, agent_router, insights_router, focus_router, buddy_router, celebrations_router):
     app.include_router(router)

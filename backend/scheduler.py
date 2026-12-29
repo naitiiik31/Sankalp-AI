@@ -299,3 +299,220 @@ def propose_recovery(
         "snapshot_hash": compute_snapshot_hash(profile, goals, tasks),
         "horizon_days": horizon_days,
     }
+
+
+def propose_energy_plan(
+    profile: dict,
+    goals: list[dict],
+    tasks: list[dict],
+    today: date,
+    *,
+    energy_level: str,
+    available_minutes: int,
+    horizon_days: int = 14,
+) -> dict:
+    """Energy-aware daily prioritization using the single deterministic scheduler.
+
+    - Low energy: smaller / easier tasks first.
+    - Medium energy: balanced priority & duration.
+    - High energy: demanding / high-impact tasks first.
+    - Respects dependencies, goal deadlines, rest days, and completed tasks.
+    - Never drops tasks or modifies schedules before explicit approval.
+    """
+    level = energy_level if energy_level in ("low", "medium", "high") else "medium"
+    budget = max(0, min(int(available_minutes), 720))
+    horizon_days = max(2, min(int(horizon_days), 30))
+    daily_limit = int(profile["daily_minutes"])
+    rest_days = set(profile.get("rest_days") or [])
+    horizon_end = today + timedelta(days=horizon_days - 1)
+    tomorrow = today + timedelta(days=1)
+
+    goal_due: dict[str, date] = {str(g["id"]): date.fromisoformat(str(g["due_date"])) for g in goals}
+    all_by_id: dict[str, dict] = {str(t["id"]): t for t in tasks}
+    today_pending = [
+        t for t in tasks
+        if t.get("status") == "pending" and date.fromisoformat(str(t["scheduled_date"])) == today
+    ]
+    today_ids = {str(t["id"]) for t in today_pending}
+
+    def energy_key(task: dict):
+        mins = int(task["estimated_minutes"])
+        prio = PRIORITY_RANK.get(task.get("priority", "medium"), 1)
+        due = goal_due.get(str(task["goal_id"]), date.max)
+        if level == "low":
+            return (mins, prio, due, str(task["id"]))
+        if level == "high":
+            return (prio, -mins, due, str(task["id"]))
+        return (prio, due, mins, str(task["id"]))
+
+    # Topological order respecting dependencies while using energy ranking among ready tasks.
+    remaining = {str(t["id"]): t for t in today_pending}
+    ordered: list[dict] = []
+    placed: set[str] = set()
+    cyclic: list[dict] = []
+    while remaining:
+        ready = []
+        for tid, task in remaining.items():
+            dep_id = str(task["depends_on_task_id"]) if task.get("depends_on_task_id") else None
+            if not dep_id or dep_id not in today_ids or dep_id in placed:
+                ready.append(task)
+        if not ready:
+            cyclic = sorted(remaining.values(), key=energy_key)
+            break
+        ready.sort(key=energy_key)
+        chosen = ready[0]
+        ordered.append(chosen)
+        placed.add(str(chosen["id"]))
+        del remaining[str(chosen["id"])]
+
+    # Pre-booked capacity on future days (completed + other pending tasks).
+    booked_before: Counter[date] = Counter()
+    booked_after: Counter[date] = Counter()
+    for t in tasks:
+        td = date.fromisoformat(str(t["scheduled_date"]))
+        mins = int(t["estimated_minutes"])
+        if today <= td <= horizon_end:
+            booked_before[td] += mins
+            if str(t["id"]) not in today_ids:
+                booked_after[td] += mins
+
+    selected_today: list[dict] = []
+    changes: list[dict] = []
+    unscheduled: list[dict] = []
+    assigned_date: dict[str, date] = {}
+    unscheduled_ids: set[str] = set()
+    deferred_ids: set[str] = set()
+
+    for task in cyclic:
+        tid = str(task["id"])
+        unscheduled_ids.add(tid)
+        gid = str(task["goal_id"])
+        unscheduled.append({
+            "task_id": tid,
+            "title": task["title"],
+            "goal_id": gid,
+            "from_date": today.isoformat(),
+            "due_date": goal_due[gid].isoformat() if gid in goal_due else None,
+            "estimated_minutes": int(task["estimated_minutes"]),
+            "priority": task.get("priority", "medium"),
+            "reason": "Dependency cycle detected; resolve task dependencies manually.",
+        })
+
+    why_label = {
+        "low": "smaller/easier task suited for low energy",
+        "medium": "balanced priority & duration for medium energy",
+        "high": "high-impact/demanding task suited for high energy",
+    }[level]
+
+    used_today = booked_after[today]
+    for task in ordered:
+        tid = str(task["id"])
+        gid = str(task["goal_id"])
+        mins = int(task["estimated_minutes"])
+        priority = task.get("priority", "medium")
+        due = goal_due.get(gid)
+        dep_id = str(task["depends_on_task_id"]) if task.get("depends_on_task_id") else None
+
+        dep_deferred = dep_id in deferred_ids or dep_id in unscheduled_ids
+        if not dep_deferred and used_today + mins <= budget and today.weekday() not in rest_days:
+            used_today += mins
+            booked_after[today] = used_today
+            assigned_date[tid] = today
+            selected_today.append({
+                "task_id": tid,
+                "title": task["title"],
+                "goal_id": gid,
+                "estimated_minutes": mins,
+                "priority": priority,
+                "reason": f"Kept for today — {why_label} (fits {budget} min budget)",
+            })
+            continue
+
+        if due is None:
+            unscheduled_ids.add(tid)
+            unscheduled.append({
+                "task_id": tid, "title": task["title"], "goal_id": gid,
+                "from_date": today.isoformat(), "due_date": None,
+                "estimated_minutes": mins, "priority": priority,
+                "reason": "Goal not found.",
+            })
+            continue
+
+        if dep_id in unscheduled_ids:
+            unscheduled_ids.add(tid)
+            unscheduled.append({
+                "task_id": tid, "title": task["title"], "goal_id": gid,
+                "from_date": today.isoformat(), "due_date": due.isoformat(),
+                "estimated_minutes": mins, "priority": priority,
+                "reason": f"Waiting on unscheduled prerequisite “{all_by_id[dep_id]['title']}”.",
+            })
+            continue
+
+        earliest = tomorrow
+        if dep_id and dep_id in assigned_date and assigned_date[dep_id] > earliest:
+            earliest = assigned_date[dep_id]
+        latest = min(due, horizon_end)
+
+        placed_day: date | None = None
+        cursor = earliest
+        while cursor <= latest:
+            if cursor.weekday() not in rest_days and booked_after[cursor] + mins <= daily_limit:
+                placed_day = cursor
+                break
+            cursor += timedelta(days=1)
+
+        if placed_day is None:
+            unscheduled_ids.add(tid)
+            why = (
+                f"Does not fit today's {budget} min budget or remaining capacity before deadline {due.isoformat()}."
+            )
+            unscheduled.append({
+                "task_id": tid, "title": task["title"], "goal_id": gid,
+                "from_date": today.isoformat(), "due_date": due.isoformat(),
+                "estimated_minutes": mins, "priority": priority,
+                "reason": why,
+            })
+            continue
+
+        deferred_ids.add(tid)
+        assigned_date[tid] = placed_day
+        booked_after[placed_day] += mins
+        reason_text = (
+            f"Deferred after prerequisite"
+            if dep_deferred else
+            f"Deferred — exceeds today's {budget} min ({level} energy) budget"
+        )
+        changes.append({
+            "task_id": tid,
+            "title": task["title"],
+            "goal_id": gid,
+            "from_date": today.isoformat(),
+            "to_date": placed_day.isoformat(),
+            "estimated_minutes": mins,
+            "priority": priority,
+            "reason": f"{reason_text}; earliest slot within {daily_limit} min/day limit",
+        })
+
+    affected_days = sorted({today} | {date.fromisoformat(c["to_date"]) for c in changes})
+    day_capacity = [
+        {
+            "date": d.isoformat(),
+            "booked_before": int(booked_before[d]),
+            "booked_after": int(booked_after[d]),
+            "limit": int(budget if d == today else (0 if d.weekday() in rest_days else daily_limit)),
+            "added": int(booked_after[d] - booked_before[d]),
+            "is_rest_day": d.weekday() in rest_days,
+        }
+        for d in affected_days
+    ]
+
+    return {
+        "energy_level": level,
+        "available_minutes": budget,
+        "selected_today": selected_today,
+        "changes": changes,
+        "unscheduled": unscheduled,
+        "day_capacity": day_capacity,
+        "snapshot_hash": compute_snapshot_hash(profile, goals, tasks),
+        "horizon_days": horizon_days,
+    }
