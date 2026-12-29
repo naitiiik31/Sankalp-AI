@@ -167,11 +167,18 @@ def env(monkeypatch):
             if request.method == "POST":
                 payload = json.loads(request.content)
                 prefer = request.headers.get("Prefer", "")
+                on_conflict = request.url.params.get("on_conflict", "")
                 if "merge-duplicates" in prefer and table == "energy_check_ins":
+                    assert on_conflict == "owner,check_in_date"
                     existing = next((r for r in rows if r["owner"] == payload["owner"] and r["check_in_date"] == payload["check_in_date"]), None)
                     if existing:
                         existing.update(payload)
                         return httpx.Response(200, json=[existing])
+                if "ignore-duplicates" in prefer and table == "user_achievements":
+                    assert on_conflict == "owner,milestone_key"
+                    existing = next((r for r in rows if r["owner"] == payload["owner"] and r["milestone_key"] == payload["milestone_key"]), None)
+                    if existing:
+                        return httpx.Response(200, json=[])
                 row = {"id": str(uuid4()), **payload, "created_at": datetime.now(timezone.utc).isoformat()}
                 rows.append(row)
                 return httpx.Response(201, json=[row])
@@ -246,3 +253,79 @@ def test_energy_checkin_upsert_and_human_approved_proposal(env):
     prop2 = client.post("/schedule/energy-propose", json={"energy_level": "low", "available_minutes": 30}).json()["proposal"]
     assert client.post(f"/schedule/{prop2['id']}/approve").status_code == 200
     assert db["tasks"][1]["scheduled_date"] > today
+
+
+def test_energy_checkin_same_day_update_and_cross_user_isolation(env):
+    client, db = env
+    today = datetime.now(timezone.utc).date().isoformat()
+    user_a_h = {"Authorization": "Bearer user-a"}
+    user_b_h = {"Authorization": "Bearer user-b"}
+
+    first = client.put("/energy/today", json={"energy_level": "high", "available_minutes": 90}, headers=user_a_h)
+    assert first.status_code == 200
+    row_id = first.json()["id"]
+
+    # Same user, same day updates the existing row in place (same id, no duplicate)
+    updated = client.put("/energy/today", json={"energy_level": "low", "available_minutes": 20}, headers=user_a_h)
+    assert updated.status_code == 200
+    assert updated.json()["id"] == row_id
+    assert updated.json()["energy_level"] == "low"
+    assert updated.json()["available_minutes"] == 20
+    assert len([r for r in db["energy_check_ins"] if r["owner"] == USER_A]) == 1
+
+    # Another user saving on the same day creates their own row and cannot modify User A's row
+    b_res = client.put("/energy/today", json={"energy_level": "medium", "available_minutes": 45}, headers=user_b_h)
+    assert b_res.status_code == 200
+    a_row = next(r for r in db["energy_check_ins"] if r["owner"] == USER_A)
+    assert a_row["energy_level"] == "low" and a_row["available_minutes"] == 20
+    assert a_row["check_in_date"] == today
+
+
+def test_achievement_concurrent_duplicate_conflict_ignored_gracefully(monkeypatch):
+    """Simulate a race where another request inserts the milestone between SELECT and INSERT."""
+    monkeypatch.setenv("SUPABASE_URL", "https://supabase.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "public-fixture")
+    today = datetime.now(timezone.utc).date()
+    achievements_table: list[dict] = []
+    seen_select = {"count": 0}
+
+    def upstream(request: httpx.Request):
+        path = request.url.path
+        if path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": USER_A})
+        if path.endswith("/profiles"):
+            return httpx.Response(200, json=[{"owner": USER_A, "name": "Asha", "timezone": "UTC", "daily_minutes": 60, "rest_days": []}])
+        if path.endswith("/goals"):
+            return httpx.Response(200, json=[{"id": GOAL_1, "owner": USER_A, "title": "G", "status": "active"}])
+        if path.endswith("/tasks"):
+            return httpx.Response(200, json=[{
+                "id": "t1", "owner": USER_A, "goal_id": GOAL_1, "title": "T",
+                "scheduled_date": today.isoformat(), "estimated_minutes": 15, "priority": "low", "status": "completed",
+            }])
+        if path.endswith("/user_achievements") and request.method == "GET":
+            seen_select["count"] += 1
+            # First SELECT returns empty (simulating pre-race snapshot)
+            return httpx.Response(200, json=[])
+        if path.endswith("/user_achievements") and request.method == "POST":
+            assert request.url.params.get("on_conflict") == "owner,milestone_key"
+            assert "ignore-duplicates" in request.headers.get("Prefer", "")
+            # Simulate concurrent writer already inserted the row -> PostgREST returns []
+            if achievements_table:
+                return httpx.Response(200, json=[])
+            payload = json.loads(request.content)
+            row = {"id": str(uuid4()), **payload}
+            achievements_table.append(row)
+            return httpx.Response(201, json=[row])
+        return httpx.Response(404)
+
+    with TestClient(app) as client:
+        upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        app.state.http = upstream_client
+        headers = {"Authorization": "Bearer user-a"}
+        r1 = client.post("/achievements/evaluate", headers=headers)
+        r2 = client.post("/achievements/evaluate", headers=headers)
+        client.portal.call(upstream_client.aclose)
+
+    assert r1.status_code == 200 and len(r1.json()["newly_earned"]) == 1
+    assert r2.status_code == 200 and r2.json()["newly_earned"] == []
+    assert len(achievements_table) == 1

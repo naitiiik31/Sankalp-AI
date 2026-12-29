@@ -155,13 +155,19 @@ async def _sync_achievements(db: Store, *, record_new: bool = True) -> dict:
         for item in earned_candidates:
             if item["milestone_key"] in existing_keys:
                 continue
-            rows = await db.send("POST", "user_achievements", data={
-                "owner": str(db.owner),
-                "milestone_key": item["milestone_key"],
-                "title": item["title"],
-                "category": item["category"],
-                "achieved_date": today.isoformat(),
-            })
+            rows = await db.send(
+                "POST",
+                "user_achievements",
+                params={"on_conflict": "owner,milestone_key"},
+                data={
+                    "owner": str(db.owner),
+                    "milestone_key": item["milestone_key"],
+                    "title": item["title"],
+                    "category": item["category"],
+                    "achieved_date": today.isoformat(),
+                },
+                prefer="resolution=ignore-duplicates,return=representation",
+            )
             if rows:
                 newly_earned.append(rows[0])
                 existing.append(rows[0])
@@ -225,6 +231,7 @@ async def save_today_energy(body: EnergyCheckInRequest, db: Database):
     rows = await db.send(
         "POST",
         "energy_check_ins",
+        params={"on_conflict": "owner,check_in_date"},
         data=payload,
         prefer="resolution=merge-duplicates,return=representation",
     )
@@ -253,6 +260,7 @@ async def propose_energy_schedule(body: EnergyProposeRequest, db: Database):
     await db.send(
         "POST",
         "energy_check_ins",
+        params={"on_conflict": "owner,check_in_date"},
         data={
             "owner": str(db.owner),
             "check_in_date": today.isoformat(),
