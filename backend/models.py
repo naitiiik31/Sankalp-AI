@@ -23,7 +23,10 @@ PlanTitle = Annotated[Title, AfterValidator(concrete_title)]
 
 class Profile(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-    language: Literal["Hinglish", "Hindi", "English", "Gujarati"] = "Hinglish"
+    language: Literal[
+        "Hinglish", "Hindi", "English", "Gujarati", "Marathi", "Bengali",
+        "Tamil", "Telugu", "Kannada", "Malayalam", "Punjabi", "Odia",
+    ] = "Hinglish"
     timezone: str = Field(max_length=80)
     daily_minutes: Minutes
     rest_days: list[Annotated[int, Field(ge=0, le=6)]] = Field(max_length=7)

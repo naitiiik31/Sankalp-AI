@@ -78,7 +78,7 @@ def test_gujarati_uses_gu_in_for_stt_and_tts(coach):
     assert json.loads(mock["bodies"][1])["language_code"] == "gu-IN"
     chat = client.post("/coach/chat", json={"language": "Gujarati", "messages": [{"role": "user", "content": "hi"}]})
     assert chat.status_code == 200 and "Gujarati" in json.loads(mock["bodies"][2])["messages"][0]["content"]
-    assert client.post("/voice/speak", json={"language": "Tamil", "text": "x"}).status_code == 422
+    assert client.post("/voice/speak", json={"language": "Klingon", "text": "x"}).status_code == 422
 
 
 @pytest.mark.parametrize("mime,content,status", [

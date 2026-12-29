@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, CalendarCheck2, Check, Mic, Plus, ShieldCheck, Sparkles, X } from 'lucide-react'
-import { api, auth, displayDate, localDate, timezone, weekdays } from './data'
+import { COACHING_LANGUAGES, api, auth, displayDate, localDate, timezone, weekdays } from './data'
 import { ThemeToggle } from './theme'
 
 export function ErrorNotice({ message }) {
@@ -107,7 +107,7 @@ export function ProfileForm({ profile, onSaved }) {
     <label>Name<input name="name" defaultValue={profile?.name} maxLength={80} required /></label>
     <div className="fields">
       <label>Plan language<select name="language" defaultValue={profile?.language ?? 'Hinglish'}>
-        <option>Hinglish</option><option>Hindi</option><option>English</option><option>Gujarati</option>
+        {COACHING_LANGUAGES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label>Timezone<input name="timezone" defaultValue={profile?.timezone ?? timezone}
         placeholder="Asia/Kolkata" maxLength={80} required /></label>

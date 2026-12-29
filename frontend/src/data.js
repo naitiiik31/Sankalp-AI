@@ -47,3 +47,18 @@ export function displayDate(value, options = { month: 'short', day: 'numeric' })
   return new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' })
     .format(new Date(`${value}T00:00:00Z`))
 }
+
+export const COACHING_LANGUAGES = [
+  { value: 'Hinglish', label: 'Hinglish' },
+  { value: 'Hindi', label: 'हिन्दी · Hindi' },
+  { value: 'English', label: 'English' },
+  { value: 'Gujarati', label: 'ગુજરાતી · Gujarati' },
+  { value: 'Marathi', label: 'मराठी · Marathi' },
+  { value: 'Bengali', label: 'বাংলা · Bengali' },
+  { value: 'Tamil', label: 'தமிழ் · Tamil' },
+  { value: 'Telugu', label: 'తెలుగు · Telugu' },
+  { value: 'Kannada', label: 'ಕನ್ನಡ · Kannada' },
+  { value: 'Malayalam', label: 'മലയാളം · Malayalam' },
+  { value: 'Punjabi', label: 'ਪੰਜਾਬੀ · Punjabi' },
+  { value: 'Odia', label: 'ଓଡ଼ିଆ · Odia' },
+]

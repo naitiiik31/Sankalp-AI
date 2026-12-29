@@ -184,14 +184,34 @@ class Sarvam:
             return plan
 
 
-# Day 2: voice coach. Language names map to documented Sarvam codes; Hinglish is Hindi audio with Roman-script (translit) STT.
+# Multilingual voice coach. Language names map to documented Sarvam codes (saaras:v4 STT & bulbul:v3 TTS).
+# Hinglish uses Hindi audio with Roman-script (translit) STT and Hindi TTS code.
 VOICE_LANGUAGES = {
     "Hinglish": {"code": "hi-IN", "mode": "translit", "style": "natural Hinglish: Hindi-English code switching in Roman script"},
     "Hindi": {"code": "hi-IN", "mode": "transcribe", "style": "simple Hindi in Devanagari script"},
     "English": {"code": "en-IN", "mode": "transcribe", "style": "simple Indian English"},
     "Gujarati": {"code": "gu-IN", "mode": "transcribe", "style": "simple Gujarati in Gujarati script"},
+    "Marathi": {"code": "mr-IN", "mode": "transcribe", "style": "simple Marathi in Devanagari script"},
+    "Bengali": {"code": "bn-IN", "mode": "transcribe", "style": "simple Bengali in Bengali script"},
+    "Tamil": {"code": "ta-IN", "mode": "transcribe", "style": "simple Tamil in Tamil script"},
+    "Telugu": {"code": "te-IN", "mode": "transcribe", "style": "simple Telugu in Telugu script"},
+    "Kannada": {"code": "kn-IN", "mode": "transcribe", "style": "simple Kannada in Kannada script"},
+    "Malayalam": {"code": "ml-IN", "mode": "transcribe", "style": "simple Malayalam in Malayalam script"},
+    "Punjabi": {"code": "pa-IN", "mode": "transcribe", "style": "simple Punjabi in Gurmukhi script"},
+    "Odia": {"code": "od-IN", "mode": "transcribe", "style": "simple Odia in Odia script"},
 }
-NATIVE_SCRIPTS = {"Gujarati": re.compile(r"[\u0A80-\u0AFF]"), "Hindi": re.compile(r"[\u0900-\u097F]")}
+NATIVE_SCRIPTS = {
+    "Hindi": re.compile(r"[\u0900-\u097F]"),
+    "Marathi": re.compile(r"[\u0900-\u097F]"),
+    "Bengali": re.compile(r"[\u0980-\u09FF]"),
+    "Punjabi": re.compile(r"[\u0A00-\u0A7F]"),
+    "Gujarati": re.compile(r"[\u0A80-\u0AFF]"),
+    "Odia": re.compile(r"[\u0B00-\u0B7F]"),
+    "Tamil": re.compile(r"[\u0B80-\u0BFF]"),
+    "Telugu": re.compile(r"[\u0C00-\u0C7F]"),
+    "Kannada": re.compile(r"[\u0C80-\u0CFF]"),
+    "Malayalam": re.compile(r"[\u0D00-\u0D7F]"),
+}
 TRANSLATED_PLANS = set(NATIVE_SCRIPTS)
 THINK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
 

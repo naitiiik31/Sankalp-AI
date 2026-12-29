@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Check, Loader2, Mic, Pause, Play, RotateCcw, Send, Square, Target, Volume2, X } from 'lucide-react'
-import { api } from './data'
+import { COACHING_LANGUAGES, api } from './data'
 import { ErrorNotice } from './forms'
 import { ProposalCard } from './recovery'
 
-const LANGUAGES = ['Hinglish', 'Hindi', 'English', 'Gujarati']
+const VALID_LANGUAGES = COACHING_LANGUAGES.map(l => l.value)
 const MAX_SECONDS = 20
 const MAX_BYTES = 1_000_000
 const STORE = 'sankalp-coach'
@@ -26,7 +26,7 @@ function micError(failure) {
 
 export function Coach({ profile, onChanged }) {
   const navigate = useNavigate()
-  const [language, setLanguage] = useState(LANGUAGES.includes(profile.language) ? profile.language : 'Hinglish')
+  const [language, setLanguage] = useState(VALID_LANGUAGES.includes(profile.language) ? profile.language : 'Hinglish')
   const [messages, setMessages] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem(STORE)) ?? [] } catch { return [] }
   })
@@ -46,6 +46,9 @@ export function Coach({ profile, onChanged }) {
   const textareaRef = useRef(null)
   const end = useRef(null)
 
+  useEffect(() => {
+    if (VALID_LANGUAGES.includes(profile.language)) setLanguage(profile.language)
+  }, [profile.language])
   useEffect(() => { sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-20))) }, [messages])
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }) }, [messages, busy])
   useEffect(() => {
@@ -343,7 +346,7 @@ export function Coach({ profile, onChanged }) {
     <div className="section-title">
       <div className="stack coach-head"><h1>Voice coach</h1><p className="muted">Type, or tap the mic to record up to {MAX_SECONDS} seconds. Tap again to stop. Audio plays only when you press Play.</p></div>
       <label className="coach-language">Language<select value={language} disabled={!!busy} onChange={event => setLanguage(event.target.value)}>
-        {LANGUAGES.map(name => <option key={name}>{name}</option>)}
+        {COACHING_LANGUAGES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select></label>
     </div>
     <section className="panel chat-log" aria-label="Conversation" aria-live="polite">
