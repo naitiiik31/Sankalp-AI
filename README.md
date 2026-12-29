@@ -2,11 +2,11 @@
 
 **Your voice-first, multilingual accountability partner that turns goals into realistic plans, recovers smoothly when life interrupts, and keeps you consistent without guilt or chaos.**
 
-[![Version](https://img.shields.io/badge/release-v0.4-4f46e5.svg)](#)
+[![Version](https://img.shields.io/badge/release-v0.5%20%2F%20v1.0--rc-4f46e5.svg)](#)
 [![Track](https://img.shields.io/badge/Sarvam%20Hackathon-Stop%20Procrastinating-7c3aed.svg)](#)
-[![Backend Tests](https://img.shields.io/badge/pytest-70%20passed-059669.svg)](#verification)
+[![Backend Tests](https://img.shields.io/badge/pytest-104%20passed-059669.svg)](#verification)
 [![Frontend](https://img.shields.io/badge/React%2019%20%2B%20Vite%207-build%20passing-0284c7.svg)](#verification)
-[![Languages](https://img.shields.io/badge/languages-Hinglish%20%7C%20Hindi%20%7C%20English%20%7C%20Gujarati-f59e0b.svg)](#sarvam-ai-integration)
+[![Languages](https://img.shields.io/badge/languages-12%20Indian%20languages-f59e0b.svg)](#sarvam-ai-integration)
 
 ---
 
@@ -59,10 +59,14 @@ Most productivity apps fail for one reason: **the moment you miss a day, the ent
 - Invite one trusted friend using a **cryptographically random, single-use, 48-hour expiring link** (only the SHA-256 hash is stored in Postgres).
 - **Unified single-page dashboard:** dynamically renders *only* the sections the owner explicitly enabled (**Today's tasks**, **Task completion status**, **Current streak**) — zero tabs and zero empty placeholders for disabled permissions.
 - **Two-consecutive-missed-days nudges:** detects missed days in the owner's timezone (ignoring today and future tasks), deduplicated per `owner_id + trigger_date`.
-- **Private voice encouragement notes:** buddies can record, preview, discard/re-record, and send short voice notes (no Sarvam calls needed); owners play/pause/replay with zero autoplay.
+- **Private voice encouragement notes & two-way text chat:** buddies can record, preview, discard/re-record, and send short voice notes (no Sarvam calls needed); owners play/pause/replay with zero autoplay. Accepted buddies can also exchange two-way text messages (`POST /buddy/chat`, `GET /buddy/chat/{peer_id}`) with Enter-to-send / Shift+Enter newline and strict active-link RLS.
 - **Instant revocation:** revoking removes access immediately across backend endpoints and Supabase RLS policies, clears cached UI state, invalidates old tokens, and keeps all goals/tasks intact.
 
-### 7. Modern Productivity SaaS UI
+### 7. Task Completion Celebrations & Energy-Aware Smart Planner (v0.5)
+- **Celebrations:** slide-in toast with varied non-repeating messages, subtle CSS confetti burst on milestones (`prefers-reduced-motion` safe), 9 idempotent milestone types (`first_task`, `daily_3`, `daily_5`, `first_full_day`, `streak_3/7/14/30`, `goal_completed`), and a real-data **Weekly Achievements** card on the Dashboard.
+- **Energy-Aware Smart Planner:** daily **Low / Medium / High Energy** check-in with available-time presets (`15m / 30m / 1h / 2h / Custom`), persisted one-per-user-per-day with RLS (`on_conflict=owner,check_in_date`). Reuses the **single deterministic scheduler** to generate a human-approved adaptive proposal — never auto-overwrites your schedule.
+
+### 8. Modern Productivity SaaS UI
 - Complete **Light / Dark / System** theme system with zero initial flash (`localStorage` + `prefers-color-scheme`).
 - Clean indigo/violet design tokens, Inter typography, Lucide icons, subtle motion respecting `prefers-reduced-motion`.
 - Responsive desktop sidebar, mobile topbar, and scrollable bottom navigation.
@@ -91,10 +95,10 @@ flowchart LR
 
 | Capability | Model / Setting | Details |
 | --- | --- | --- |
-| **Speech-to-Text** | `saaras:v4` | `translit` mode for Roman-script Hinglish; `transcribe` for Hindi, English, and Gujarati. Capped at 20s / 1 MB. |
+| **Speech-to-Text** | `saaras:v4` | `translit` mode for Roman-script Hinglish; `transcribe` for Hindi, English, Gujarati, Marathi, Bengali, Tamil, Telugu, Kannada, Malayalam, Punjabi, and Odia. Capped at 20s / 1 MB. |
 | **Chat & Intent Routing** | `sarvam-105b` | `reasoning_effort: low`, strict JSON schema for plan generation and allowlisted agent actions. |
-| **Text-to-Speech** | `bulbul:v3` (`shubh`) | Explicit on-demand playback only (`hi-IN`, `en-IN`, `gu-IN`) with per-user caching. |
-| **Insights / Focus / Buddy** | None (0 credits) | 100% deterministic backend logic and native browser `MediaRecorder`. |
+| **Text-to-Speech** | `bulbul:v3` (`shubh`) | Explicit on-demand playback only (`hi-IN`, `en-IN`, `gu-IN`, `mr-IN`, `bn-IN`, `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `pa-IN`, `od-IN`) with per-user caching. |
+| **Insights / Focus / Buddy / Celebrations / Energy** | None (0 credits) | 100% deterministic backend logic and native browser `MediaRecorder`. |
 
 > Hindi and Gujarati goal plans are generated from an English copy of the goal and translated back with a script check; if translation fails, the valid English plan is kept as a safe fallback.
 
@@ -124,6 +128,9 @@ Run these SQL files **in order** in your Supabase SQL Editor (or `supabase migra
 5. [`202612280002_accountability_buddy.sql`](supabase/migrations/202612280002_accountability_buddy.sql) — buddy invites, privacy settings, nudges, voice messages, RPCs
 6. [`202612280003_remove_buddy_pause.sql`](supabase/migrations/202612280003_remove_buddy_pause.sql) — removes legacy global pause column
 7. [`202612280004_buddy_revoke_rls.sql`](supabase/migrations/202612280004_buddy_revoke_rls.sql) — enforces active accepted link in RLS for nudges & voice messages
+8. [`202612290001_buddy_text_chat.sql`](supabase/migrations/202612290001_buddy_text_chat.sql) — Accountability Buddy two-way text chat with strict active-link RLS
+9. [`202612290002_celebrations_and_energy.sql`](supabase/migrations/202612290002_celebrations_and_energy.sql) — idempotent `user_achievements` and daily `energy_check_ins` with RLS
+10. [`202612290003_multilingual_languages.sql`](supabase/migrations/202612290003_multilingual_languages.sql) — expands `profiles.language` check to all 12 coaching languages
 
 Enable **Email/Password auth** in Supabase and add `http://localhost:5173` to your allowed Redirect URLs. For instant signup without email confirmation, disable **Confirm email** in **Supabase Dashboard → Authentication → Providers → Email** (local CLI config sets `auth.email.enable_confirmations = false` in `supabase/config.toml`).
 
@@ -164,7 +171,8 @@ Open **http://localhost:5173** (API health: **http://localhost:8000/health**).
 | **Voice Coach** | `POST /voice/transcribe`, `POST /voice/speak`, `POST /coach/chat` |
 | **Agent & Recovery** | `POST /coach/action`, `GET/POST /check-ins`, `GET /schedule`, `GET /schedule/history`, `POST /schedule/propose`, `POST /schedule/{id}/approve`, `POST /schedule/{id}/reject` |
 | **Insights & Focus** | `GET /insights`, `GET /focus/sessions`, `GET /focus/active`, `POST /focus/sessions`, `POST /focus/sessions/{id}/pause`, `/resume`, `/end` |
-| **Accountability Buddy** | `GET /buddy`, `POST /buddy/invite`, `POST /buddy/revoke`, `GET/PUT /buddy/settings`, `POST /buddy/accept`, `GET /buddy/connections`, `GET /buddy/dashboard/{owner_id}`, `GET /buddy/nudges`, `POST /buddy/nudges/evaluate`, `POST /buddy/nudges/{id}/dismiss`, `GET/POST /buddy/messages`, `GET /buddy/messages/{id}/audio` |
+| **Accountability Buddy** | `GET /buddy`, `POST /buddy/invite`, `POST /buddy/revoke`, `GET/PUT /buddy/settings`, `POST /buddy/accept`, `GET /buddy/connections`, `GET /buddy/dashboard/{owner_id}`, `GET /buddy/nudges`, `POST /buddy/nudges/evaluate`, `POST /buddy/nudges/{id}/dismiss`, `GET/POST /buddy/messages`, `GET /buddy/messages/{id}/audio`, `POST /buddy/chat`, `GET /buddy/chat/{peer_id}` |
+| **Celebrations & Energy** | `GET /achievements`, `POST /achievements/evaluate`, `GET/PUT /energy/today`, `GET /energy/history`, `POST /schedule/energy-propose` |
 
 All routes except `GET /health` require a valid Supabase Bearer JWT.
 
@@ -181,9 +189,9 @@ npm run build --prefix frontend
 ```
 
 Current verified status (mocked providers / in-memory DB):
-- **Backend (`pytest`):** `70 passed` (12 Day 1 + 28 Day 2 + 20 Day 3 + 5 Day 4 + 5 Accountability Buddy)
+- **Backend (`pytest`):** `104 passed` (12 Day 1 + 28 Day 2 + 20 Day 3 + 5 Day 4 + 6 Accountability Buddy + 8 Day 5 Celebrations/Energy + 25 Multilingual)
 - **Frontend unit test (`node --test`):** `1 passed` (weekly chart exact completion ratio)
-- **Production build (`vite build`):** `PASS` (1759 modules transformed)
+- **Production build (`vite build`):** `PASS` (1761 modules transformed)
 
 See [BUILD_STATUS.md](BUILD_STATUS.md) for the exact milestone log and pending manual checks.
 
